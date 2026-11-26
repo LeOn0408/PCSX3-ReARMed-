@@ -9,6 +9,7 @@
 #include <time.h>
 #include <ppu-types.h>
 #include <sys/thread.h>
+#include <io/pad.h>
 #include "libretro.h"
 
 #include "psxcommon.h"
@@ -312,6 +313,37 @@ static unsigned char pad_buf[2][8];
 static int pad_cur, pad_curbyte, pad_cmdlen, pad_curcmd;
 static int pad_conf[2], pad_mode[2];
 static unsigned char pad_btn[2][2], pad_ax[2][4];
+/* DualShock rumble: 0x4D maps five data bytes to small(0)/large(1) motors,
+ * then the game supplies motor values in the following 0x42 polls. */
+static unsigned char pad_rumble_map[2][5] = { {0xff,0xff,0xff,0xff,0xff},
+					      {0xff,0xff,0xff,0xff,0xff} };
+static unsigned char pad_motor[2][2];
+static unsigned char pad_act_last[2][2] = { {0xff,0xff}, {0xff,0xff} };
+
+static void pad_apply_rumble(int p)
+{
+    padActParam a;
+    unsigned char sm = pad_motor[p][0] ? 1 : 0;
+    unsigned char lg = pad_motor[p][1];
+    if (pad_act_last[p][0] == sm && pad_act_last[p][1] == lg) return;
+    pad_act_last[p][0] = sm;
+    pad_act_last[p][1] = lg;
+    memset(&a, 0, sizeof a);
+    a.small_motor = sm;
+    a.large_motor = lg;
+    ioPadSetActDirect((u32)p, &a);
+}
+void pad_rumble_stop_all(void)
+{
+    padActParam a;
+    memset(&a, 0, sizeof a);
+    pad_motor[0][0] = pad_motor[0][1] = 0;
+    pad_motor[1][0] = pad_motor[1][1] = 0;
+    pad_act_last[0][0] = pad_act_last[0][1] = 0;
+    pad_act_last[1][0] = pad_act_last[1][1] = 0;
+    ioPadSetActDirect(0, &a);
+    ioPadSetActDirect(1, &a);
+}
 
 static unsigned char pad_do_cmd(void)
 {
@@ -373,6 +405,20 @@ static unsigned char do_poll(unsigned char v)
         case 0x43: if (pad_conf[pad_cur] != (v == 1) && pad_logn < 80) ws_log("pad: config %d\n", v == 1); pad_conf[pad_cur] = (v == 1); break;
         case 0x44: if (pad_mode[pad_cur] != (v == 1) && pad_logn < 80) ws_log("pad: analog mode %d\n", v == 1); pad_mode[pad_cur] = (v == 1); break;
         case 0x4c: b[5] = v ? 0x07 : 0x04; break;
+        }
+    }
+    if (pad_curbyte >= 2 && pad_curbyte <= 6) {
+        int idx = pad_curbyte - 2;
+        if (pad_curcmd == 0x4d) {
+            /* 0x4D reads the old mapping and writes the new one. */
+            b[pad_curbyte] = pad_rumble_map[pad_cur][idx];
+            pad_rumble_map[pad_cur][idx] = v;
+        } else if (pad_curcmd == 0x42) {
+            unsigned char m = pad_rumble_map[pad_cur][idx];
+            if (m < 2) {
+                pad_motor[pad_cur][m] = v;
+                pad_apply_rumble(pad_cur);
+            }
         }
     }
     return b[pad_curbyte++];
@@ -648,6 +694,7 @@ void ps3_jit_selftest(void);
 bool retro_load_game_special(unsigned t, const struct retro_game_info *i, size_t n) { return false; }
 void retro_unload_game(void)
 {
+    pad_rumble_stop_all();
     if (!game_loaded) return;
     flush_cards();
     SysClose();

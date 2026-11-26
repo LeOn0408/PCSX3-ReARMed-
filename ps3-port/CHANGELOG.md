@@ -1,0 +1,63 @@
+# DarkStation PS3 — changelog
+
+Standalone PS3 port of the PCSX-ReARMed lineage (PCSX3-ReARMed `ps3-port`).
+Personal build: the package bundles the user's own PS1 BIOS dump. Do not
+redistribute.
+
+## 01.25 — first release (2026-11-22)
+
+Base: upstream `Jayglass1/PCSX3-ReARMed-` `ps3-port` @ `0b940ce`
+(2026-10-31, "RSX: log textured prim details late in a run").
+Title ID stays `WSTN00001` so existing saves and `settings.cfg` keep working.
+
+### Added
+
+- **DarkStation PS3 branding** and its own XMB icon (`ICON0.png`).
+  `PARAM.SFO` title is now `DarkStation PS3` (the build script used to force
+  `WiiStation PS3`, overriding `sfo_bios.xml`).
+- **Settings screen** (DuckStation-style) with persisted `settings.cfg`:
+  CPU core (Interpreter / Dynarec / Lightrec), Frameskip (auto), Picture
+  (Sharp / Smooth), Controller (Digital / Analog), CPU clock (7 steps),
+  Resolution (100–400 % in 25 % steps), FXAA (5 levels), SPU renderer,
+  Turbo CD (4 levels), GPU (Software / RSX), FPS overlay, Language (EN / RU),
+  Save manager, Memory card manager.
+- **In-game pause menu** on `SELECT+START`: Resume, Save state, Load state,
+  Exit to game menu.
+- **Save state / memory card managers**: `X` backup, `Square` twice to delete,
+  `Circle` back; backups go to `USRDIR/backups`.
+- **Savestates on the PS3 path**: `USRDIR/savestates/<ID>.st<slot>` (gzip).
+- **Game list scanning** of the app folder, `/dev_hdd0/PSXISO`,
+  `/dev_hdd0/ROMS/psx`, `/dev_usb000/1`, NTFS volumes (`/dev_ntfs0..3`,
+  `/dev_ntfs`) and **exFAT** via the bundled FatFs (`exfat_fs.c`,
+  `exfat_probe.c`).
+- **DualShock rumble**: `0x4D` motor map, small/large motor values applied
+  through `ioPadSetActDirect`.
+- **Language switch and Cyrillic font** groundwork (`font_cyr.h`); the
+  Russian translation is still incomplete.
+
+### Changed
+
+- `build_app_bios.sh` builds DarkStation packages with the local BIOS and
+  `APP_VER`/`VERSION` bumped monotonically (now 01.25).
+- Lightrec glue: a late interrupt schedules a new timeslice instead of
+  asserting, a single JIT call is capped at one frame, and execution aborts
+  when the emulator is asked to stop.
+
+### Fixed
+
+- Lightrec crash on late IRQ (`assert(cycles_pcsx > 0)` with stale
+  `next_interupt`).
+- Savestate thumbnail was written from an uninitialised buffer.
+- PS3 savestate save/load used the Wii (`/wiisxrx/...`) path.
+- RSX: mask-bit-tested primitives and texture-window sprites now read VRAM
+  back instead of drawing on top of stale GPU output; texture-window
+  parameters are captured for the SPU renderer.
+
+### Known issues
+
+- RSX 4x remains unstable; 100 % and 200 % are the safe range.
+- Triangle flicker can still appear for a few seconds at 100/200 %.
+- In RSX mode texture-window primitives and lines are still drawn on the CPU
+  at 1x (visible low-res elements at 2x–4x).
+- Russian translation is partial.
+- EU/JP BIOS is not selected automatically by disc ID.

@@ -1,4 +1,7 @@
 # build output
 ps3-port/wsapp/build/
+ps3-port/build/
 ps3-port/wsps3/obj/
 ps3-port/wsps3/libws.a
+ps3-port/wsps3/*.bak
+ps3-port/wsps3/*.bak2

@@ -20,8 +20,8 @@
 extern unsigned short *psxVuw;
 extern volatile int ws_spu_busy;
 int ws_rsx_on;              /* renderer is active for the running game */
-int ws_rsx_pref;            /* menu: 0 off, 1..4 = scale */
-static int rx_scale, rx_ok, rx_inited;
+int ws_rsx_pref;            /* menu: 0 software, 1 RSX (scale from ws_res_pct) */
+static int rx_scale = 100, rx_ok, rx_inited;   /* percent: 100..400 */
 static u32 rx_W, rx_H, rx_pitch;
 static void *rx_rt_p, *rx_cp_p, *rx_z_p, *rx_vb_p;
 static u32 rx_rt_off, rx_cp_off, rx_z_off, rx_vb_off;
@@ -102,7 +102,7 @@ static int rx_init(int n)
         rx_inited = 1;
     }
     rx_tn = 0;
-    rx_scale = n; rx_W = 1024 * n; rx_H = 512 * n; rx_pitch = rx_W * 4;
+    rx_scale = n; rx_W = 1024 * n / 100; rx_H = 512 * n / 100; rx_pitch = rx_W * 4;
     rx_rt_p = rsxMemalign(128, rx_pitch * rx_H);
     rx_cp_p = rsxMemalign(128, rx_pitch * rx_H);
     rx_z_p = rsxMemalign(128, rx_W * 4 * rx_H);   /* Z24S8: 16 bit depth with a 32 bit colour target is not a valid RSX combination */
@@ -112,7 +112,7 @@ static int rx_init(int n)
     rx_rb_size = (rx_rb_size + 0xfffff) & ~0xfffffu;
     rx_rb = (u8 *)memalign(1024 * 1024, rx_rb_size);
     if (!rx_rb || gcmMapMainMemory(rx_rb, rx_rb_size, &rx_rb_off) != 0) { rx_alloc_fail("readback staging"); return 0; }
-    rx_ok = 1;
+    rx_ok = 1; rx_bound = 0; rx_texinval = 1;
     ws_log("rsx: renderer ready, %dx scale (%ux%u target)\n", n, rx_W, rx_H);
     return 1;
 }
@@ -172,7 +172,7 @@ static void rx_flush(void)
     RXW(102); RXT("flush %u verts blend %d scissor %d,%d %dx%d\n", rx_nv, rx_cur.blend, rx_cur.sx, rx_cur.sy, rx_cur.sw, rx_cur.sh);
     rx_bind_rt();
     if (rx_texinval) { rsxSetWaitForIdle(ctx); rsxInvalidateTextureCache(ctx, GCM_INVALIDATE_TEXTURE); rx_bind_tex(); rx_texinval = 0; }
-    rsxSetScissor(ctx, rx_cur.sx * rx_scale, rx_cur.sy * rx_scale, rx_cur.sw * rx_scale, rx_cur.sh * rx_scale);
+    rsxSetScissor(ctx, rx_cur.sx * rx_scale / 100, rx_cur.sy * rx_scale / 100, rx_cur.sw * rx_scale / 100, rx_cur.sh * rx_scale / 100);
     switch (rx_cur.blend) {
     case 0: rsxSetBlendEnable(ctx, GCM_FALSE); break;
     case 1: /* B/2 + F/2 */
@@ -201,7 +201,6 @@ static void rx_flush(void)
     rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, 0, rx_nv);
     RXW(104);
     rx_vstart += rx_nv; rx_nv = 0; rx_nbatch++;
-    { static int dbg; if (dbg < 4) { dbg++; ws_log("rsx: first batch %d queued (blend %d)\n", dbg, rx_cur.blend); if (rx_wait_gpu()) ws_log("rsx: batch %d completed\n", dbg); } }
 }
 
 /* 2D engine copies in tiles of at most 1024 x 512 (the largest size seen working; bigger single transfers hung the GPU at 2x) */
@@ -224,9 +223,9 @@ static void rx_copy_dirty(void)
     RXW(105); RXT("copy_dirty\n");
     rx_flush();
     rsxSetWaitForIdle(ctx);
-    rx_xfer( GCM_TRANSFER_LOCAL_TO_LOCAL, rx_cp_off, rx_pitch, rx_cx0 * rx_scale, rx_cy0 * rx_scale,
-                        rx_rt_off, rx_pitch, rx_cx0 * rx_scale, rx_cy0 * rx_scale,
-                        (rx_cx1 - rx_cx0) * rx_scale, (rx_cy1 - rx_cy0) * rx_scale, 4);
+    rx_xfer( GCM_TRANSFER_LOCAL_TO_LOCAL, rx_cp_off, rx_pitch, rx_cx0 * rx_scale / 100, rx_cy0 * rx_scale / 100,
+                        rx_rt_off, rx_pitch, rx_cx0 * rx_scale / 100, rx_cy0 * rx_scale / 100,
+                        (rx_cx1 - rx_cx0) * rx_scale / 100, (rx_cy1 - rx_cy0) * rx_scale / 100, 4);
     rsxSetWaitForIdle(ctx);
     rx_texinval = 1;
     rx_cd_clear();
@@ -237,7 +236,7 @@ static void rx_upload(int x, int y, int w, int h)
 {
     if (!rx_ok || w <= 0 || h <= 0) return;
     {   /* scale engine output stays within 1024 x 512 per transfer */
-        int tw = 1024 / rx_scale, th = 512 / rx_scale;
+        int tw = 1024 * 100 / rx_scale, th = 512 * 100 / rx_scale;
         if (w > tw || h > th) {
             for (int j = 0; j < h; j += th)
                 for (int i = 0; i < w; i += tw)
@@ -268,8 +267,8 @@ static void rx_upload(int x, int y, int w, int h)
         sc.format = GCM_TRANSFER_SCALE_FORMAT_A8R8G8B8;
         sc.operation = GCM_TRANSFER_OPERATION_SRCCOPY;
         sc.clipX = 0; sc.clipY = 0; sc.clipW = rx_W; sc.clipH = rx_H;
-        sc.outX = x * rx_scale; sc.outY = y * rx_scale; sc.outW = w * rx_scale; sc.outH = h * rx_scale;
-        sc.ratioX = rsxGetFixedSint32(1.0f / rx_scale); sc.ratioY = rsxGetFixedSint32(1.0f / rx_scale);
+        sc.outX = x * rx_scale / 100; sc.outY = y * rx_scale / 100; sc.outW = w * rx_scale / 100; sc.outH = h * rx_scale / 100;
+        sc.ratioX = rsxGetFixedSint32(100.0f / rx_scale); sc.ratioY = rsxGetFixedSint32(100.0f / rx_scale);
         sc.inW = w; sc.inH = h; sc.pitch = (u16)pitch;
         sc.origin = GCM_TRANSFER_ORIGIN_CORNER;
         sc.interp = GCM_TRANSFER_INTERPOLATOR_NEAREST;
@@ -328,18 +327,18 @@ void ws_rsx_readback(void)
         int x0 = rx_dx0, y0 = rx_dy0, w = rx_dx1 - rx_dx0, h = rx_dy1 - rx_dy0;
         rx_flush();
         rsxSetWaitForIdle(ctx);
-        u32 rbp = ((u32)w * rx_scale * 4 + 63) & ~63u;
+        u32 rbp = (((u32)w * rx_scale / 100) * 4 + 63) & ~63u;
         rx_xfer( GCM_TRANSFER_LOCAL_TO_MAIN, rx_rb_off, rbp, 0, 0, rx_rt_off, rx_pitch,
-                            x0 * rx_scale, y0 * rx_scale, w * rx_scale, h * rx_scale, 4);
+                            x0 * rx_scale / 100, y0 * rx_scale / 100, w * rx_scale / 100, h * rx_scale / 100, 4);
         if (rx_wait_gpu()) {
-            int c = rx_scale / 2;
+            int c = rx_scale / 200;
             for (int j = 0; j < h; j++) {
-                const u32 *row = (const u32 *)(rx_rb + (size_t)(j * rx_scale + c) * rbp);
-                for (const u8 *p = (const u8 *)row; p < (const u8 *)row + (size_t)w * rx_scale * 4; p += 128) __asm__ volatile("dcbf 0,%0" : : "r"(p) : "memory");
+                const u32 *row = (const u32 *)(rx_rb + (size_t)(j * rx_scale / 100 + c) * rbp);
+                for (const u8 *p = (const u8 *)row; p < (const u8 *)row + (size_t)(w * rx_scale / 100) * 4; p += 128) __asm__ volatile("dcbf 0,%0" : : "r"(p) : "memory");
                 __asm__ volatile("sync" : : : "memory");
                 u16 *d = psxVuw + (y0 + j) * 1024 + x0;
                 for (int i = 0; i < w; i++) {
-                    u32 px = row[i * rx_scale + c];
+                    u32 px = row[i * rx_scale / 100 + c];
                     d[i] = __builtin_bswap16((u16)(((px >> 19) & 31) | (((px >> 11) & 31) << 5) | (((px >> 3) & 31) << 10) | ((px >> 24) ? 0x8000 : 0)));
                 }
                 memcpy(rx_shadow + (y0 + j) * 1024 + x0, d, (size_t)w * 2);
@@ -355,13 +354,12 @@ static inline void rx_union(int *x0, int *y0, int *x1, int *y1, int ax0, int ay0
     if (ax0 < *x0) *x0 = ax0; if (ay0 < *y0) *y0 = ay0; if (ax1 > *x1) *x1 = ax1; if (ay1 > *y1) *y1 = ay1;
 }
 
-static void rx_vert(rxv *v, float x, float y, const u8 *col, float u, float vv, const float *pg, const float *md)
+static void rx_vert(rxv *v, float x, float y, const u8 *col, float u, float vv, const float *pg, const float *md, const float *tw)
 {
     v->x = x; v->y = y;
     v->c[0] = col[0]; v->c[1] = col[1]; v->c[2] = col[2]; v->c[3] = 255;
     v->u = u; v->v = vv;
-    memcpy(v->pg, pg, 16); memcpy(v->md, md, 16);
-    v->tw[0] = v->tw[1] = v->tw[2] = v->tw[3] = 0;
+    memcpy(v->pg, pg, 16); memcpy(v->md, md, 16); memcpy(v->tw, tw, 16);
 }
 
 static void rx_setstate(u8 blend, u8 amask, int sx, int sy, int sw_, int sh_)
@@ -438,6 +436,9 @@ void ws_rsx_prim(const spu_prim_t *p)
     if (bx1 <= bx0 || by1 <= by0) return;
 
     float pg[4] = { 0, 0, 0, 0 };
+    unsigned twpack = (unsigned)p->pad1[0];
+    float twv[4] = { (float)(twpack & 0xff), (float)((twpack >> 8) & 0xff),
+                     (float)((twpack >> 16) & 0xff), (float)((twpack >> 24) & 0xff) };
     int tp = p->tp;
     if (textured) {
         int clx, cly;
@@ -473,16 +474,16 @@ void ws_rsx_prim(const spu_prim_t *p)
             if (abr == 3) flags += 1.f;
             if (abr == 0) flags += 2.f;
         }
-        float md[4] = { textured ? (float)(tp > 2 ? 2 : tp) : 3.f, tpass, (float)rx_scale, flags };
+        float md[4] = { textured ? (float)(tp > 2 ? 2 : tp) : 3.f, tpass, (float)rx_scale * 0.01f, flags };
         rx_setstate(blend, amask, cx0, cy0, cx1 - cx0 + 1, cy1 - cy0 + 1);
         unsigned nvert = nv == 4 ? 6 : 3;
         RXW(112); rxv *v = rx_room(nvert); RXW(113);
         if (!v) return;
         if (nv == 4) {
             static const int ix[6] = { 0, 1, 2, 1, 3, 2 };
-            for (i = 0; i < 6; i++) { int k = ix[i]; rx_vert(&v[i], px[k], py[k], col[k], tu[k], tv[k], pg, md); }
+            for (i = 0; i < 6; i++) { int k = ix[i]; rx_vert(&v[i], px[k], py[k], col[k], tu[k], tv[k], pg, md, twv); }
         } else {
-            for (i = 0; i < 3; i++) rx_vert(&v[i], px[i], py[i], col[i], tu[i], tv[i], pg, md);
+            for (i = 0; i < 3; i++) rx_vert(&v[i], px[i], py[i], col[i], tu[i], tv[i], pg, md, twv);
         }
     }
     RXW(114); rx_union(&rx_dx0, &rx_dy0, &rx_dx1, &rx_dy1, bx0, by0, bx1, by1);
@@ -520,7 +521,7 @@ static void fx_run_rt(int sx, int sy, int w, int h)
     unsigned dh = sh, dw = dh * 4 / 3;
     if (dw > sw) { dw = sw; dh = dw * 3 / 4; }
     unsigned ox = (sw - dw) / 2, oy = (sh - dh) / 2;
-    float n = (float)rx_scale, iw = 1.0f / rx_W, ih = 1.0f / rx_H;
+    float n = (float)rx_scale * 0.01f, iw = 1.0f / rx_W, ih = 1.0f / rx_H;
     /* FXAA span 0 = passthrough (fx_span[0]) */
     fx_run_ex(GCM_LOCATION_RSX, rx_rt_off, rx_W, rx_H, rx_pitch, ox, oy, dw, dh,
               sx * n * iw, sy * n * ih, (sx + w) * n * iw, (sy + h) * n * ih);
@@ -545,3 +546,10 @@ void ws_rsx_present(int sx, int sy, int w, int h)
     rx_nprims = rx_nbatch = 0;
     frame_have = 1; lw = w; lh = h;
 }
+
+
+
+
+
+
+

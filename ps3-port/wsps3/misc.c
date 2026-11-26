@@ -540,7 +540,11 @@ int Load(fileBrowser_file *exe) {
 // STATES
 void LoadingBar_showBar(float percent, const char* string);
 const char PcsxHeader[32] = "STv4 PCSX 3.0";
+#ifdef __PSL1GHT__
+char* statespath = "/dev_hdd0/game/WSTN00001/USRDIR/savestates/";
+#else
 char* statespath = "/wiisxrx/savestates/";
+#endif
 static unsigned int savestates_slot = 0;
 extern unsigned char  *psxVub;
 
@@ -595,7 +599,9 @@ int SaveState() {
     /* fix the filename to %s.st%u format */
 	filename = malloc(1024);
 
-    #ifdef HW_RVL
+    #ifdef __PSL1GHT__
+        snprintf(filename, 1024, "%s%s.st%u", statespath, CdromId, savestates_slot);
+    #elif defined(HW_RVL)
         sprintf(filename, "%s%s%s.st%u",(saveStateDevice==SAVESTATEDEVICE_USB)?"usb:":"sd:",
                            statespath, CdromId, savestates_slot);
     #else
@@ -619,6 +625,7 @@ int SaveState() {
 
 	pMem = (unsigned char *) malloc(128 * 96 * 3);
 	if (pMem == NULL) return -1;
+	memset(pMem, 0, 128 * 96 * 3);
 	//gpuPtr->getScreenPic(pMem);
 	gzwrite(f, pMem, 128 * 96 * 3);
 	free(pMem);
@@ -683,7 +690,9 @@ int LoadState() {
 
     /* fix the filename to %s.st%u format */
 	filename = malloc(1024);
-    #ifdef HW_RVL
+    #ifdef __PSL1GHT__
+        snprintf(filename, 1024, "%s%s.st%u", statespath, CdromId, savestates_slot);
+    #elif defined(HW_RVL)
         sprintf(filename, "%s%s%s.st%u",(saveStateDevice==SAVESTATEDEVICE_USB)?"usb:":"sd:",
                            statespath, CdromId, savestates_slot);
     #else

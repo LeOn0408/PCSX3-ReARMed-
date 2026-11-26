@@ -1,4 +1,4 @@
-/* WiiStation PS3 - standalone PS3 homebrew host for the WiiStation core.
+/* DarkStation PS3 - standalone PS3 homebrew host for the WiiStation core.
  * Video: RSX display buffers (CPU blit), audio: 48 kHz float port, input: ioPad. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +21,9 @@
 #include <sys/event_queue.h>
 #include "libretro.h"
 #include "font.h"
+#include "font_cyr.h"
+#include "exfat_probe.h"
+#include "exfat_fs.h"
 
 /* ---- core API (ps3_glue.c) ---- */
 void retro_set_environment(retro_environment_t);
@@ -49,6 +52,10 @@ void ws_hist_report(char *b, int n);
 void ws_prof_str(char *b, int n, int runs);
 extern unsigned long long ws_prof[6];
 void ws_probe2(char *buf, int n);
+int SaveState(void);
+int LoadState(void);
+void savestates_select_slot(unsigned int s);
+extern char CdromId[10];
 static volatile unsigned run_count; static volatile int in_game;
 
 
@@ -57,6 +64,8 @@ static volatile unsigned run_count; static volatile int in_game;
 
 static volatile int want_exit;
 static int use_dynarec;   /* CPU core: 0 interpreter, 1 PPC dynarec, 2 Lightrec */
+static int ws_res_pct = 100;  /* internal resolution: 100..400% in 25% steps */
+static int ws_lang;             /* 0 English, 1 Russian */
 #define LRMARK "/dev_hdd0/tmp/wiistation_lightrec.mark"
 static int lr_crashed;    /* previous Lightrec session did not exit cleanly */
 
@@ -336,13 +345,33 @@ static void clear_screen(u32 c)
     for (u32 i = 0; i < (u32)sw * sh; i++) d[i] = c;
 }
 
+static int utf8_next(const char **pp)
+{
+    const unsigned char *p = (const unsigned char *)*pp;
+    int c = *p++;
+    if (c < 0x80) { *pp = (const char *)p; return c; }
+    if ((c & 0xe0) == 0xc0 && p[0]) { c = ((c & 0x1f) << 6) | (p[0] & 0x3f); *pp = (const char *)(p + 1); return c; }
+    if ((c & 0xf0) == 0xe0 && p[0] && p[1]) { c = ((c & 0x0f) << 12) | ((p[0] & 0x3f) << 6) | (p[1] & 0x3f); *pp = (const char *)(p + 2); return c; }
+    *pp = (const char *)p; return '?';
+}
+static const unsigned char *glyph_for(int cp)
+{
+    if (cp >= 32 && cp <= 126) return font_data[cp - 32];
+    if (cp == 0x401) return font_cyr[6];
+    if (cp == 0x451) return font_cyr[39];
+    if (cp >= 0x410 && cp <= 0x44f) {
+        int k = cp - 0x410;
+        if (k >= 6) k++;
+        return font_cyr[k];
+    }
+    return font_data['?' - 32];
+}
 static void draw_text(int x, int y, const char *s, u32 col, int scale)
 {
     u32 *d = fbs[cur].ptr;
-    for (; *s; s++, x += FW * scale) {
-        int c = (unsigned char)*s;
-        if (c < 32 || c > 126) continue;
-        const unsigned char *g = font_data[c - 32];
+    while (*s) {
+        int cp = utf8_next(&s);
+        const unsigned char *g = glyph_for(cp);
         for (int r = 0; r < FH; r++)
             for (int b = 0; b < FW; b++)
                 if (g[r] & (0x80 >> b))
@@ -351,7 +380,71 @@ static void draw_text(int x, int y, const char *s, u32 col, int scale)
                             int px = x + b * scale + sx, py = y + r * scale + sy;
                             if (px < sw && py < sh) d[py * sw + px] = col;
                         }
+        x += FW * scale;
     }
+}
+
+/* ---------------- menu drawing ---------------- */
+#define COL_BG      0x000C1118u
+#define COL_HEADER  0x00162230u
+#define COL_PANEL   0x00111A24u
+#define COL_ACCENT  0x0040C0FFu
+#define COL_LABEL   0x00A8B4C0u
+#define COL_VALUE   0x0060D0FFu
+#define COL_KEY     0x00708090u
+#define COL_TEXT    0x00E0E8F0u
+#define COL_SEL_BG  0x00304860u
+#define COL_SEL_TXT 0x00FFE060u
+#define COL_HINT    0x0090A0A8u
+#define COL_WARN    0x00FF7070u
+
+static void fill_rect(int x, int y, int w, int h, u32 col)
+{
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > sw) w = sw - x;
+    if (y + h > sh) h = sh - y;
+    if (w <= 0 || h <= 0) return;
+    for (int yy = 0; yy < h; yy++) {
+        u32 *d = fbs[cur].ptr + (y + yy) * sw + x;
+        for (int xx = 0; xx < w; xx++) d[xx] = col;
+    }
+}
+
+static int text_w(const char *s, int scale) { int n = 0; while (*s) { utf8_next(&s); n++; } return n * FW * scale; }
+
+static void draw_text_right(int xr, int y, const char *s, u32 col, int scale)
+{
+    draw_text(xr - text_w(s, scale), y, s, col, scale);
+}
+
+static void draw_text_ellipsis(int x, int y, const char *s, u32 col, int scale, int maxpx)
+{
+    char buf[256];
+    int maxc = maxpx / (FW * scale);
+    size_t n = strlen(s);
+    if (maxc < 4 || n == 0) return;
+    if (n > sizeof(buf) - 1) n = sizeof(buf) - 1;
+    if ((int)n > maxc) n = (size_t)maxc;
+    memcpy(buf, s, n);
+    buf[n] = 0;
+    if (s[n]) { buf[n - 1] = '.'; buf[n - 2] = '.'; buf[n - 3] = '.'; }
+    draw_text(x, y, buf, col, scale);
+}
+
+static void draw_kv(int x, int y, const char *label, const char *value, const char *key)
+{
+    int cx = x;
+    draw_text(cx, y, label, COL_LABEL, 2); cx += text_w(label, 2);
+    draw_text(cx, y, value, COL_VALUE, 2); cx += text_w(value, 2);
+    if (key) draw_text(cx + 16, y, key, COL_KEY, 2);
+}
+
+static void draw_setting_row(int x, int y, int w, const char *label, const char *value, const char *key)
+{
+    draw_text(x, y, label, COL_LABEL, 2);
+    if (value) draw_text_right(x + w - 112, y, value, COL_VALUE, 2);
+    if (key) draw_text_right(x + w, y + 8, key, COL_KEY, 1);
 }
 
 /* ---------------- audio ---------------- */
@@ -469,6 +562,12 @@ static size_t audio_batch(const int16_t *d, size_t frames)
 }
 static void audio_one(int16_t l, int16_t r) { int16_t b[2] = { l, r }; audio_batch(b, 1); }
 
+static void audio_reset_ring(void)
+{
+    rwr = 0;
+    rrd = 0;
+}
+
 /* ---------------- input ---------------- */
 static padData pd[MAX_PORT_NUM];
 static padInfo pinfo;
@@ -539,10 +638,64 @@ static bool env_cb(unsigned cmd, void *data)
     }
 }
 
+static int toast_frames;
+static char toast_msg[48];
+static u32 toast_col;
+static void toast_show(const char *msg, u32 col)
+{
+    snprintf(toast_msg, sizeof toast_msg, "%s", msg);
+    toast_col = col;
+    toast_frames = 120;
+}
+static void draw_text_frame(u32 *dst, unsigned w, unsigned h, size_t pitch,
+                            int x, int y, const char *s, u32 col, int scale)
+{
+    int cx = x;
+    for (; *s; ++s, cx += FW * scale) {
+        int c = (unsigned char)*s;
+        if (c < 32 || c > 126) continue;
+        const unsigned char *g = font_data[c - 32];
+        for (int r = 0; r < FH; ++r)
+            for (int b = 0; b < FW; ++b)
+                if (g[r] & (0x80 >> b))
+                    for (int sy = 0; sy < scale; ++sy)
+                        for (int sx = 0; sx < scale; ++sx) {
+                            int px = cx + b * scale + sx;
+                            int py = y + r * scale + sy;
+                            if (px >= 0 && py >= 0 && (unsigned)px < w && (unsigned)py < h)
+                                dst[(size_t)py * (pitch / 4) + px] = col;
+                        }
+    }
+}
+
+static u64 fps_t0_us;
+static unsigned fps_frames, fps_value;
+static int ws_show_fps = 1;
+static u64 ws_now_us(void)
+{
+    u64 sec = 0, nsec = 0;
+    if (sysGetCurrentTime(&sec, &nsec) != 0) return sysGetSystemTime();
+    return sec * 1000000ULL + nsec / 1000ULL;
+}
+
 static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 {
     if (!data) return; /* dupe frame: keep previous contents */
     lw = w; lh = h; lpx = ((const u32 *)data)[(h / 2) * (pitch / 4) + w / 2];
+    if (ws_show_fps) {
+        char fb[32];
+        int tw;
+        snprintf(fb, sizeof fb, "FPS %u", fps_value);
+        tw = text_w(fb, 1);
+        for (int yy = 8; yy < 8 + FH + 6 && (unsigned)yy < h; ++yy)
+            for (int xx = 8; xx < 8 + tw + 6 && (unsigned)xx < w; ++xx)
+                ((u32 *)data)[(size_t)yy * (pitch / 4) + xx] = 0x00101820;
+        draw_text_frame((u32 *)data, w, h, pitch, 11, 11, fb, 0x00FFE060, 1);
+    }
+    if (toast_frames > 0) {
+        draw_text_frame((u32 *)data, w, h, pitch, 8, 8 + FH + 8, toast_msg, toast_col, 1);
+        toast_frames--;
+    }
     if (hw_ok && (const u8 *)data >= src_base && (const u8 *)data < src_base + 2 * SRC_BUF_SIZE)
         hw_blit((const u32 *)data, w, h, pitch);
     else
@@ -587,6 +740,31 @@ static int have_cue(const char *dir, const char *n)
     strcpy(p + l - 3, "CUE");
     return !stat(p, &st);
 }
+static void usb_entry(const char *path, uint64_t size, void *ud)
+{
+    const char *n = strrchr(path, '/');
+    char cue[600];
+    int ok;
+    (void)size; (void)ud;
+    n = n ? n + 1 : path;
+    ok = has_ext(n, ".cue") || has_ext(n, ".chd") || has_ext(n, ".iso") || has_ext(n, ".pbp") ||
+         has_ext(n, ".img") || has_ext(n, ".mdf") || has_ext(n, ".exe") || has_ext(n, ".bin");
+    if (ok && has_ext(n, ".bin")) {
+        snprintf(cue, sizeof cue, "%s", path);
+        char *dot = strrchr(cue, '.');
+        if (dot) {
+            strcpy(dot, ".cue");
+            if (exfat_fs_exists(cue)) ok = 0;
+        }
+    }
+    if (ok && ngames < MAXG) {
+        char *s = (char *)malloc(strlen(path) + 5);
+        if (s) {
+            sprintf(s, "USB:%s", path);
+            games[ngames++] = s;
+        }
+    }
+}
 static void scan(const char *dir, int depth)
 {
     DIR *d = opendir(dir);
@@ -609,9 +787,26 @@ static void scan(const char *dir, int depth)
 static int cmp(const void *a, const void *b) { return strcasecmp(*(char **)a, *(char **)b); }
 static void scan_all(void)
 {
-    static const char *dirs[] = { BASE "/roms", "/dev_hdd0/PSXISO", "/dev_hdd0/ROMS/psx", "/dev_hdd0/ROMS/PSX",
-                                  "/dev_hdd0/roms/psx", "/dev_usb000/PSXISO", "/dev_usb000/roms", "/dev_usb001/PSXISO", NULL };
-    for (int i = 0; dirs[i]; i++) scan(dirs[i], 0);
+    static const char *dirs[] = {
+        BASE "/roms",
+        "/dev_hdd0/PSXISO",
+        "/dev_hdd0/ROMS/psx", "/dev_hdd0/ROMS/PSX",
+        "/dev_hdd0/roms/psx",
+        "/dev_usb000/PSXISO", "/dev_usb000/roms",
+        "/dev_usb001/PSXISO", "/dev_usb001/roms",
+        "/dev_ntfs0", "/dev_ntfs1", "/dev_ntfs2", "/dev_ntfs3", "/dev_ntfs",
+        NULL
+    };
+    for (int i = 0; dirs[i]; i++) {
+        int before = ngames;
+        scan(dirs[i], 0);
+        ws_log("scan: %s -> +%d (total %d)\n", dirs[i], ngames - before, ngames);
+    }
+    {
+        int before = ngames;
+        if (exfat_fs_mount()) exfat_fs_scan(usb_entry, NULL);
+        ws_log("scan: exfat -> +%d (total %d)\n", ngames - before, ngames);
+    }
     qsort(games, ngames, sizeof *games, cmp);
 }
 
@@ -638,8 +833,377 @@ static void log_line(const char *s)
     if (f) { fputs(s, f); fputc('\n', f); fclose(f); }
 }
 
+#define SETTINGS_FILE BASE "/settings.cfg"
+static int settings_dirty;
+
+static void settings_normalize(void)
+{
+    if (use_dynarec < 0 || use_dynarec > 2) use_dynarec = 0;
+    if (ws_fskip_auto < 0 || ws_fskip_auto > 1) ws_fskip_auto = 0;
+    if (ws_sharp < 0 || ws_sharp > 1) ws_sharp = 0;
+    if (ws_analog < 0 || ws_analog > 1) ws_analog = 1;
+    if (clk_idx < 0 || clk_idx > 6) clk_idx = 3;
+    if (ws_res_pct < 100 || ws_res_pct > 400) ws_res_pct = 100;
+    ws_res_pct = (ws_res_pct / 25) * 25;
+    if (ws_hires < 0 || ws_hires > 2) ws_hires = 0;
+    if (ws_fxaa < 0 || ws_fxaa > 4) ws_fxaa = 3;
+    if (ws_spu_pref < 0 || ws_spu_pref > 1) ws_spu_pref = 1;
+    if (cd_turbo_idx < 0 || cd_turbo_idx > 3) cd_turbo_idx = 0;
+    if (ws_rsx_pref < 0 || ws_rsx_pref > 4) ws_rsx_pref = 0;
+    if (ws_rsx_pref > 1) {
+        if (ws_res_pct <= 100) ws_res_pct = ws_rsx_pref * 100;
+        ws_rsx_pref = 1;
+    }
+    if (ws_rsx_pref) ws_hires = 0;
+    else ws_hires = ws_res_pct >= 200 ? 1 : 0;
+    if (ws_lang < 0 || ws_lang > 1) ws_lang = 0;
+    if (ws_show_fps < 0 || ws_show_fps > 1) ws_show_fps = 1;
+    ws_cd_turbo = cd_turbo_v[cd_turbo_idx];
+    ws_cycle_mult = 17500 / ws_clock_pct;
+}
+
+static void settings_load(void)
+{
+    FILE *f = fopen(SETTINGS_FILE, "r");
+    char line[160];
+    int have_res = 0;
+    if (f) {
+        while (fgets(line, sizeof line, f)) {
+            char *eq = strchr(line, '=');
+            char *k = line, *v;
+            if (!eq) continue;
+            *eq = 0;
+            v = eq + 1;
+            while (*k == ' ' || *k == '\t') k++;
+            while (*v == ' ' || *v == '\t') v++;
+            if (!strcmp(k, "cpu")) use_dynarec = atoi(v);
+            else if (!strcmp(k, "fskip")) ws_fskip_auto = atoi(v);
+            else if (!strcmp(k, "sharp")) ws_sharp = atoi(v);
+            else if (!strcmp(k, "analog")) ws_analog = atoi(v);
+            else if (!strcmp(k, "clock")) clk_idx = atoi(v);
+            else if (!strcmp(k, "res")) { ws_res_pct = atoi(v); have_res = 1; }
+            else if (!strcmp(k, "hires")) ws_hires = atoi(v);
+            else if (!strcmp(k, "fxaa")) ws_fxaa = atoi(v);
+            else if (!strcmp(k, "spu")) ws_spu_pref = atoi(v);
+            else if (!strcmp(k, "turbo")) cd_turbo_idx = atoi(v);
+            else if (!strcmp(k, "rsx")) ws_rsx_pref = atoi(v);
+            else if (!strcmp(k, "fps")) ws_show_fps = atoi(v);
+            else if (!strcmp(k, "lang")) ws_lang = atoi(v);
+        }
+        fclose(f);
+    }
+    settings_normalize();
+    log_line("settings loaded");
+}
+
+static void settings_save(void)
+{
+    FILE *f = fopen(SETTINGS_FILE, "w");
+    if (!f) { log_line("settings save failed"); return; }
+    fprintf(f, "cpu=%d\n", use_dynarec);
+    fprintf(f, "fskip=%d\n", ws_fskip_auto);
+    fprintf(f, "sharp=%d\n", ws_sharp);
+    fprintf(f, "analog=%d\n", ws_analog);
+    fprintf(f, "clock=%d\n", clk_idx);
+    fprintf(f, "res=%d\n", ws_res_pct);
+    fprintf(f, "hires=%d\n", ws_hires);
+    fprintf(f, "fxaa=%d\n", ws_fxaa);
+    fprintf(f, "spu=%d\n", ws_spu_pref);
+    fprintf(f, "turbo=%d\n", cd_turbo_idx);
+    fprintf(f, "rsx=%d\n", ws_rsx_pref);
+    fprintf(f, "fps=%d\n", ws_show_fps);
+    fprintf(f, "lang=%d\n", ws_lang);
+    fclose(f);
+    settings_dirty = 0;
+}
+
+
+static const char *tr(const char *en, const char *ru) { return ws_lang ? ru : en; }
+
+#define SETTINGS_ROWS 14
+static const char *settings_label(int row)
+{
+    switch (row) {
+    case 0: return "CPU core";
+    case 1: return "Frameskip";
+    case 2: return "Picture";
+    case 3: return "Controller";
+    case 4: return "CPU clock";
+    case 5: return "Resolution";
+    case 6: return "FXAA";
+    case 7: return "SPU renderer";
+    case 8: return "Turbo CD";
+    case 9: return "GPU";
+    case 10: return "FPS overlay";
+    case 11: return "Language";
+    case 12: return "Save manager";
+    default: return "Memory cards";
+    }
+}
+static void settings_value(int row, char *v, size_t n)
+{
+    static const char *fx[] = { "Off", "2x", "4x", "8x", "16x" };
+    static const char *turbo[] = { "Off", "2x", "4x", "8x" };
+    switch (row) {
+    case 0: snprintf(v, n, "%s", use_dynarec == 2 ? "Lightrec" : use_dynarec ? "Dynarec" : "Interpreter"); break;
+    case 1: snprintf(v, n, "%s", ws_fskip_auto ? "Auto" : "Off"); break;
+    case 2: snprintf(v, n, "%s", ws_sharp ? "Sharp" : "Smooth"); break;
+    case 3: snprintf(v, n, "%s", ws_analog ? "DualShock" : "Digital"); break;
+    case 4: snprintf(v, n, "%d%%", ws_clock_pct); break;
+    case 5: snprintf(v, n, "%d%%", ws_res_pct); break;
+    case 6: snprintf(v, n, "%s", fx[ws_fxaa]); break;
+    case 7: snprintf(v, n, "%s", ws_spu_pref ? "On" : "Off"); break;
+    case 8: snprintf(v, n, "%s", turbo[cd_turbo_idx]); break;
+    case 9: snprintf(v, n, "%s", ws_rsx_pref ? "RSX" : "Software"); break;
+    case 10: snprintf(v, n, "%s", ws_show_fps ? "On" : "Off"); break;
+    case 11: snprintf(v, n, "%s", ws_lang ? "Russian" : "English"); break;
+    case 12: snprintf(v, n, "%s", "OPEN"); break;
+    default: snprintf(v, n, "%s", "OPEN"); break;
+    }
+}
+
+static void settings_adjust(int row, int d)
+{
+    switch (row) {
+    case 0:
+        use_dynarec = (use_dynarec + d + 3) % 3;
+        if (use_dynarec == 2) lr_crashed = 0;
+        break;
+    case 1: ws_fskip_auto ^= 1; break;
+    case 2: ws_sharp ^= 1; break;
+    case 3: ws_analog ^= 1; break;
+    case 4:
+        clk_idx += d;
+        if (clk_idx < 0) clk_idx = 0;
+        if (clk_idx > 6) clk_idx = 6;
+        break;
+    case 5:
+        ws_res_pct += d * 25;
+        if (ws_res_pct < 100) ws_res_pct = 400;
+        if (ws_res_pct > 400) ws_res_pct = 100;
+        break;
+    case 6:
+        ws_fxaa = (ws_fxaa + d + 5) % 5;
+        break;
+    case 7: ws_spu_pref ^= 1; break;
+    case 8:
+        cd_turbo_idx = (cd_turbo_idx + d + 4) % 4;
+        ws_cd_turbo = cd_turbo_v[cd_turbo_idx];
+        break;
+    case 9: ws_rsx_pref = !ws_rsx_pref; break;
+    case 10: ws_show_fps ^= 1; break;
+    case 11: ws_lang ^= 1; break;
+    default: break;
+    }
+    settings_normalize();
+    settings_save();
+}
+
+static int list_ext(const char *dir, const char *ext, char names[][128], int max)
+{
+    DIR *d = opendir(dir);
+    int n = 0;
+    struct dirent *e;
+    if (!d) return 0;
+    while ((e = readdir(d)) && n < max) {
+        if (e->d_name[0] == '.') continue;
+        if (!has_ext(e->d_name, ext)) continue;
+        snprintf(names[n], 128, "%s", e->d_name);
+        n++;
+    }
+    closedir(d);
+    return n;
+}
+
+static int copy_file(const char *src, const char *dst)
+{
+    FILE *in = fopen(src, "rb"), *out;
+    char *buf;
+    size_t r;
+    if (!in) return 0;
+    out = fopen(dst, "wb");
+    if (!out) { fclose(in); return 0; }
+    buf = (char *)malloc(64 * 1024);
+    if (!buf) { fclose(in); fclose(out); return 0; }
+    while ((r = fread(buf, 1, 64 * 1024, in)) > 0)
+        if (fwrite(buf, 1, r, out) != r) { free(buf); fclose(in); fclose(out); return 0; }
+    free(buf); fclose(in); fclose(out);
+    return 1;
+}
+
+static void manager_screen(const char *title_en, const char *title_ru,
+                           const char *dir, const char *ext)
+{
+    char names[64][128];
+    int n = list_ext(dir, ext, names, 64), sel = 0, confirm = 0;
+    char status[160] = "";
+    prev_btn[0] = prev_btn[1] = ~0u;
+    mkdir(BASE "/backups", 0777);
+    for (;;) {
+        sysUtilCheckCallback();
+        if (want_exit) return;
+        poll_pads();
+        u32 p = pressed();
+        if ((p & 1) && sel > 0) sel--;
+        if ((p & 2) && sel + 1 < n) sel++;
+        if (p & (512 | 8 | 32 | 16)) return;
+        if (p & 4 && n) {
+            char src[700], dst[700];
+            snprintf(src, sizeof src, "%s/%s", dir, names[sel]);
+            snprintf(dst, sizeof dst, BASE "/backups/%s", names[sel]);
+            snprintf(status, sizeof status, "backup: %s",
+                     copy_file(src, dst) ? "OK" : "FAILED");
+        }
+        if (p & 256 && n) {
+            if (!confirm) { confirm = 1; snprintf(status, sizeof status, "press SQUARE again to delete"); }
+            else {
+                char src[700];
+                snprintf(src, sizeof src, "%s/%s", dir, names[sel]);
+                unlink(src);
+                n = list_ext(dir, ext, names, 64);
+                if (sel >= n) sel = n ? n - 1 : 0;
+                confirm = 0;
+                snprintf(status, sizeof status, "deleted");
+            }
+        }
+        clear_screen(COL_BG);
+        fill_rect(0, 0, sw, 70, COL_HEADER);
+        fill_rect(0, 70, sw, 3, COL_ACCENT);
+        draw_text(32, 12, title_en, 0x00FFFFFF, 3);
+        draw_text(32, 56, dir, 0x0060A0C0, 1);
+        int x = 64, y = 100, w = sw - 128, rh = 34;
+        fill_rect(x - 12, y - 12, w + 24, rh * 15 + 24, COL_PANEL);
+        for (int i = 0; i < n && i < 15; i++) {
+            int ry = y + i * rh;
+            if (i == sel) fill_rect(x - 6, ry - 4, w + 12, rh - 2, COL_SEL_BG);
+            char sz[64];
+            struct stat st;
+            char full[700];
+            snprintf(full, sizeof full, "%s/%s", dir, names[i]);
+            if (!stat(full, &st)) snprintf(sz, sizeof sz, "%lld KB", (long long)(st.st_size / 1024));
+            else snprintf(sz, sizeof sz, "?");
+            draw_text(x, ry, names[i], i == sel ? COL_SEL_TXT : COL_TEXT, 2);
+            draw_text_right(x + w, ry, sz, COL_VALUE, 2);
+        }
+        if (!n) draw_text(x, y, "No files.", COL_HINT, 2);
+        draw_text(32, sh - 66, status, COL_VALUE, 1);
+        draw_text(32, sh - 40, "X backup   SQUARE delete   CIRCLE back", COL_HINT, 1);
+        present();
+    }
+}
+static void savestate_manager(void)
+{
+    manager_screen("SAVE STATES", "SAVE STATES", BASE "/savestates", ".st0");
+}
+
+static void card_manager(void)
+{
+    manager_screen("MEMORY CARDS", "MEMORY CARDS", BASE "/saves", ".mcd");
+}
+static void settings_menu(void)
+{
+    int sel = 0;
+    char value[96], shown[128];
+    prev_btn[0] = prev_btn[1] = ~0u;
+    for (;;) {
+        sysUtilCheckCallback();
+        if (want_exit) return;
+        poll_pads();
+        u32 p = pressed();
+        if ((p & 1) && sel > 0) sel--;
+        if ((p & 2) && sel < SETTINGS_ROWS - 1) sel++;
+        if (p & (512 | 32 | 16 | 8)) return;
+        int d = (p & 4) ? 1 : ((p & 4096) ? -1 : ((p & 8192) ? 1 : 0));
+        if (d) settings_adjust(sel, d);
+
+        clear_screen(COL_BG);
+        fill_rect(0, 0, sw, 70, COL_HEADER);
+        fill_rect(0, 70, sw, 3, COL_ACCENT);
+        draw_text(32, 12, "SETTINGS", 0x00FFFFFF, 3);
+        draw_text(32, 56, "DuckStation-style configuration", 0x0060A0C0, 1);
+
+        int x = 80, y = 112, w = sw - 160, rh = 34;
+        fill_rect(x - 18, y - 14, w + 36, rh * SETTINGS_ROWS + 28, COL_PANEL);
+        fill_rect(x - 18, y - 14, 3, rh * SETTINGS_ROWS + 28, COL_ACCENT);
+        for (int i = 0; i < SETTINGS_ROWS; i++) {
+            int ry = y + i * rh;
+            if (i == sel) fill_rect(x - 10, ry - 6, w + 20, rh - 2, COL_SEL_BG);
+            settings_value(i, value, sizeof value);
+            snprintf(shown, sizeof shown, "< %s >", value);
+            draw_setting_row(x, ry, w, settings_label(i), shown, NULL);
+        }
+        draw_text(32, sh - 40, "UP/DOWN select   LEFT/RIGHT change   CIRCLE back", COL_HINT, 1);
+        present();
+    }
+}
 static char stagemsg[200];
 static int jit_state; /* 0 untested, 1 ok, -1 crashed previously */
+
+static int in_game_menu(void)
+{
+    int sel = 0;
+    char status[64] = "";
+    static const char *items[] = { "RESUME", "SAVE STATE", "LOAD STATE", "EXIT TO GAME MENU" };
+    const int n = 4;
+
+    prev_btn[0] = prev_btn[1] = ~0u;
+    for (;;) {
+        sysUtilCheckCallback();
+        if (want_exit) return 1;
+        poll_pads();
+        u32 p = pressed();
+
+        if (p & 1) sel = (sel + n - 1) % n;
+        if (p & 2) sel = (sel + 1) % n;
+        if (p & 512) return 0;
+        if ((p & 32) && (pd[0].BTN_START || pd[1].BTN_START)) return 0;
+        if (p & 4) {
+            switch (sel) {
+                case 0: return 0;
+                case 1: {
+                    savestates_select_slot(0);
+                    int ok = SaveState();
+                    snprintf(status, sizeof status, ok ? "STATE SAVED (SLOT 0)" : "SAVE FAILED");
+                    log_line(ok ? "quicksave ok" : "quicksave failed");
+                    break;
+                }
+                case 2: {
+                    savestates_select_slot(0);
+                    int ok = LoadState();
+                    if (ok && ws_rsx_on) ws_rsx_reset();
+                    log_line(ok ? "quickload ok" : "quickload failed");
+                    if (ok) {
+                        audio_reset_ring();
+                        toast_show("STATE LOADED", 0x00FFE060);
+                        return 0;
+                    }
+                    snprintf(status, sizeof status, "LOAD FAILED");
+                    break;
+                }
+                case 3: return 1;
+            }
+        }
+
+        fill_rect(0, 0, sw, sh, 0x00081018);
+        {
+            int pw = 560, ph = 360;
+            int px = (sw - pw) / 2, py = (sh - ph) / 2;
+            fill_rect(px, py, pw, ph, 0x00162030);
+            fill_rect(px, py, 4, ph, 0x0040C0FF);
+            draw_text(px + 28, py + 22, "PAUSED", 0x0040C0FF, 3);
+            for (int i = 0; i < n; ++i) {
+                int y = py + 96 + i * 46;
+                if (i == sel) fill_rect(px + 20, y - 6, pw - 40, 40, 0x00304860);
+                draw_text(px + 32, y, i == sel ? ">" : " ", 0x00FFE060, 3);
+                draw_text(px + 64, y, items[i], i == sel ? 0x00FFE060 : 0x00E0E8F0, 3);
+            }
+            if (status[0]) draw_text(px + 28, py + ph - 62, status, 0x00FFE060, 2);
+            draw_text(px + 28, py + ph - 30, "X select   O back   SELECT+START back", 0x0090A0A8, 1);
+        }
+        present();
+        wait_prev_flip();
+    }
+}
 
 static void menu(void)
 {
@@ -657,21 +1221,11 @@ static void menu(void)
         if ((p & 2) && sel < ngames - 1) sel++;
         if (p & 64) sel = sel > 10 ? sel - 10 : 0;
         if (p & 128) sel = sel + 10 < ngames ? sel + 10 : (ngames ? ngames - 1 : 0);
-        if (p & 8) {
-            if (jit_state == -1) use_dynarec = 0;
-            else { use_dynarec = (use_dynarec + 1) % 3; if (use_dynarec == 2) lr_crashed = 0; }
+        if (p & (8 | 4096)) {
+            settings_menu();
+            prev_btn[0] = prev_btn[1] = ~0u;
+            continue;
         }
-        if (p & 256) ws_fskip_auto ^= 1;
-        if (p & 32) ws_sharp ^= 1;
-        if (p & 512) ws_hires = (ws_hires + 1) % 3;
-        if (p & 1024) ws_analog ^= 1;
-        if (p & 2048) ws_fxaa = (ws_fxaa + 1) % 5;
-        if (p & 16384) { cd_turbo_idx = (cd_turbo_idx + 1) % 4; ws_cd_turbo = cd_turbo_v[cd_turbo_idx]; }
-        if (p & 16) ws_spu_pref ^= 1;
-        if (p & 32768) ws_rsx_pref = (ws_rsx_pref + 1) % 5;
-        if ((p & 4096) && clk_idx > 0) clk_idx--;
-        if ((p & 8192) && clk_idx < 6) clk_idx++;
-        ws_cycle_mult = 17500 / ws_clock_pct;
         if (p & 4 && ngames) {
             if (use_dynarec == 2) { FILE *lf = fopen(LRMARK, "w"); if (lf) fclose(lf); }
             if (use_dynarec && jit_state == 0) {
@@ -681,20 +1235,47 @@ static void menu(void)
                 unlink(MARK);
                 if (r != 42) use_dynarec = 0;
                 jit_state = 1;
+                settings_save();
             }
-            struct retro_game_info gi = { games[sel], NULL, 0, NULL };
+            char local_path[1200];
+            const char *gpath = games[sel];
+            if (!strncmp(gpath, "USB:", 4)) {
+                const char *base = strrchr(gpath, '/');
+                base = base ? base + 1 : gpath + 4;
+                snprintf(local_path, sizeof local_path, "/dev_hdd0/PSXISO/%s", base);
+                clear_screen(0);
+                draw_text(24, 24, "COPYING FROM USB...", COL_VALUE, 2);
+                present();
+                snprintf(line, sizeof line, "usb copy: %s -> %s", gpath + 4, local_path);
+                log_line(line);
+                int copy_ok = has_ext(base, ".cue") ? exfat_fs_copy_cue(gpath + 4, local_path)
+                                                    : exfat_fs_copy_to(gpath + 4, local_path);
+                if (!copy_ok) {
+                    snprintf(line, sizeof line, "usb copy failed: %s", gpath + 4);
+                    log_line(line);
+                    in_game = 0;
+                    continue;
+                }
+                free(games[sel]);
+                games[sel] = strdup(local_path);
+                gpath = games[sel];
+            }
+            struct retro_game_info gi = { gpath, NULL, 0, NULL };
             clear_screen(0); present();
             in_game = 1;
             int saved_hires = ws_hires; ws_rsx_on = 0;
-            if (ws_rsx_pref && fx_ok && rx_init(ws_rsx_pref)) { ws_rsx_on = 1; ws_hires = 0; ws_rsx_reset(); if (!rx_ok) ws_rsx_on = 0; }
+            int rsx_scale = ws_res_pct;
+            if (rsx_scale < 1) rsx_scale = 1;
+            if (ws_rsx_pref && fx_ok && rx_init(rsx_scale)) { ws_rsx_on = 1; ws_hires = 0; ws_rsx_reset(); if (!rx_ok) ws_rsx_on = 0; }
             if (!ws_rsx_on) ws_hires = saved_hires;
             if (!retro_load_game(&gi)) {
                 in_game = 0; unlink(LRMARK); ws_rsx_on = 0; ws_hires = saved_hires;
                 snprintf(line, sizeof line, "load failed: %s", games[sel]); log_line(line);
                 continue;
             }
+            audio_reset_ring();
             /* run */
-            u64 next_t = sysGetSystemTime(); int late_run = 0; u64 tr_run = 0, tr_pres = 0;
+            u64 next_us = ws_now_us(); int late_run = 0; u64 tr_run = 0, tr_pres = 0;
             clear_pending = 1; in_game = 1; int frames = 0; unsigned vf = 0, rf = 0; time_t t0 = time(NULL);
             for (;;) {
                 sysUtilCheckCallback();
@@ -705,6 +1286,16 @@ static void menu(void)
                 extern unsigned long long ws_chd_io, ws_hcx[4]; unsigned long long q_io = ws_chd_io, q_h0 = ws_hcx[0], q_h1 = ws_hcx[1], q_h2 = ws_hcx[2], q_h3 = ws_hcx[3];
                 ws_spu_render_on = ws_rsx_on ? 1 : (ws_spu_pref && ws_spu_render_ready());
                 ws_where = 1; retro_run(); ws_where = 2;
+                {
+                    u64 fu = ws_now_us();
+                    if (!fps_t0_us) fps_t0_us = fu;
+                    fps_frames++;
+                    if (fu - fps_t0_us >= 1000000ULL) {
+                        fps_value = (unsigned)((u64)fps_frames * 1000000ULL / (fu - fps_t0_us));
+                        fps_t0_us = fu;
+                        fps_frames = 0;
+                    }
+                }
                 u64 trd = sysGetSystemTime() - tr0;
                 tr_run += trd;
                 { static unsigned o17, o20; if (trd > 17500) o17++; if (trd > 20000) o20++;
@@ -728,15 +1319,29 @@ static void menu(void)
                 }
                 ws_where = 3; if (frame_have) { u64 tp0 = sysGetSystemTime(); present(); tr_pres += sysGetSystemTime() - tp0; frame_have = 0; vf++; }
                 ws_where = 4; poll_pads(); ws_where = 5;
-                if (pd[0].BTN_SELECT && pd[0].BTN_START) break;
                 {
-                    u64 now = sysGetSystemTime();
-                    next_t += 16683;
-                    if (now < next_t) { ws_where = 6; ws_set_skip(0); usleep((unsigned)(next_t - now)); ws_where = 7; late_run = 0; }
-                    else {
-                        u64 late = now - next_t;
+                    static u32 menu_prev;
+                    u32 menu_now = (pd[0].BTN_SELECT && pd[0].BTN_START)
+                                || (pd[1].BTN_SELECT && pd[1].BTN_START);
+                    if (menu_now && !menu_prev) {
+                        int action = in_game_menu();
+                        prev_btn[0] = prev_btn[1] = ~0u;
+                        if (action) break;
+                    }
+                    menu_prev = menu_now;
+                }
+                {
+                    u64 now = ws_now_us();
+                    u64 frame_us = (retro_get_region() == RETRO_REGION_PAL) ? 20000ULL : 16683ULL;
+                    next_us += frame_us;
+                    if (now < next_us) {
+                        u64 sleep_us = next_us - now;
+                        if (sleep_us > 1000000ULL) sleep_us = 1000000ULL;
+                        ws_where = 6; ws_set_skip(0); usleep((unsigned)sleep_us); ws_where = 7; late_run = 0;
+                    } else {
+                        u64 late = now - next_us;
                         ws_set_skip(ws_fskip_auto && late > 2000);
-                        if (late > 200000) next_t = now;
+                        if (late > 200000ULL) next_us = now;
                     }
                 }
             }
@@ -748,45 +1353,115 @@ static void menu(void)
             if (want_exit) return;
             continue;
         }
+        if (sel < 0) sel = 0;
+        if (ngames && sel >= ngames) sel = ngames - 1;
+        int list_rows = (sh - 46 - 124) / 34;
+        if (list_rows < 3) list_rows = 3;
+        if (list_rows > 18) list_rows = 18;
         if (sel < top) top = sel;
-        if (sel >= top + 10) top = sel - 9;
-        clear_screen(0x00101830);
-        draw_text(40, 20, "WiiStation PS3", 0x00FFFFFF, 3);
-        snprintf(line, sizeof line, "CPU: %s%s%s   [Triangle] change", use_dynarec == 2 ? "Lightrec (experimental)" : use_dynarec ? "Dynarec" : "Interpreter",
-                 jit_state == -1 ? "  (JIT crashed last time - disabled)" : "",
-                 (lr_crashed && use_dynarec != 2) ? "  (Lightrec did not exit cleanly last time)" : "");
-        draw_text(40, 70, line, 0x0080FF80, 2);
-        snprintf(line, sizeof line, "Frameskip: %s   [Square] toggle   (Auto: keeps full game speed in heavy 3D scenes)", ws_fskip_auto ? "Auto" : "Off");
-        draw_text(40, 96, line, 0x0080FF80, 2);
-        snprintf(line, sizeof line, "Picture: %s   [Select] toggle   (Sharp = crisp pixels, Smooth = filtered)", ws_sharp ? "Sharp" : "Smooth");
-        draw_text(40, 122, line, 0x0080FF80, 2);
-        snprintf(line, sizeof line, "2x resolution: %s   [Circle] cycle   (low-res games only; Fast = quicker, rarely glitchy)", ws_hires == 2 ? "Fast" : ws_hires ? "On" : "Off");
-        draw_text(40, 148, line, 0x0080FF80, 2);
-        snprintf(line, sizeof line, "Controller: %s   [L2] toggle   (DualShock: games enable the sticks themselves)", ws_analog ? "DualShock" : "Digital");
-        draw_text(40, 174, line, 0x0080FF80, 2);
-        snprintf(line, sizeof line, "FXAA: %s   [R2] cycle   (anti-aliasing, Off/2x/4x/8x/16x edge reach; smooths edges; Sharp mode is bypassed while FXAA is on)", ws_fxaa ? (ws_fxaa == 1 ? "2x" : ws_fxaa == 2 ? "4x" : ws_fxaa == 3 ? "8x" : "16x") : "Off");
-        draw_text(40, 200, line, 0x0080FF80, 2);
-        snprintf(line, sizeof line, "CPU clock: %d%%   [Left/Right] change   (below 100 = faster emulation, over 100 = fewer game slowdowns, slower)", ws_clock_pct);
-        draw_text(40, 226, line, 0x0080FF80, 2);
-        snprintf(line, sizeof line, "SPU renderer: %s   [Start] toggle   (draws 3D polygons on the Cell SPUs; faster fights)", ws_spu_pref ? "On" : "Off");
-        draw_text(40, 252, line, 0x0080FF80, 2);
-        snprintf(line, sizeof line, "Turbo CD: %s   [L3] cycle   (faster disc loading; data reads only, music/video stay normal)", cd_turbo_v[cd_turbo_idx] == 1 ? "Off" : cd_turbo_idx == 1 ? "2x" : cd_turbo_idx == 2 ? "4x" : "8x");
-        draw_text(40, 278, line, 0x0080FF80, 2);
-        snprintf(line, sizeof line, "GPU: %s   [R3] cycle   (RSX = experimental hardware renderer at 1x-4x internal resolution; replaces SPU renderer and 2x option)",
-                 ws_rsx_pref ? (ws_rsx_pref == 1 ? "RSX 1x" : ws_rsx_pref == 2 ? "RSX 2x" : ws_rsx_pref == 3 ? "RSX 3x" : "RSX 4x") : "Software");
-        draw_text(40, 304, line, 0x0080FF80, 2);
+        if (sel >= top + list_rows) top = sel - list_rows + 1;
+        if (top > ngames - list_rows) top = ngames > list_rows ? ngames - list_rows : 0;
+        if (top < 0) top = 0;
+
+        char v[96];
+        clear_screen(COL_BG);
+        fill_rect(0, 0, sw, 70, COL_HEADER);
+        fill_rect(0, 70, sw, 3, COL_ACCENT);
+        draw_text(32, 12, "DarkStation PS3", 0x00FFFFFF, 3);
+        draw_text(32, 56, "PS1 CLASSICS  /  PLAYSTATION EMULATOR", 0x0060A0C0, 1);
+        {
+            char fb[32];
+            int bw = 140, bh = 30, bx = sw - 32 - bw, by = 20;
+            fill_rect(bx, by, bw, bh, 0x001A1710);
+            fill_rect(bx, by, bw, 1, 0x005A4A20);
+            fill_rect(bx, by + bh - 1, bw, 1, 0x005A4A20);
+            fill_rect(bx, by, 1, bh, 0x005A4A20);
+            fill_rect(bx + bw - 1, by, 1, bh, 0x005A4A20);
+            if (fps_value) snprintf(fb, sizeof fb, "FPS %u", fps_value);
+            else snprintf(fb, sizeof fb, "FPS --");
+            draw_text(bx + 14, by + 8, fb, 0x00FFBE50, 1);
+        }
+
+        int left_x = 32, left_w = sw * 46 / 100;
+        int right_x = left_x + left_w + 28, right_w = sw - right_x - 44;
+        int top_y = 84, bottom_y = sh - 46;
+        fill_rect(left_x - 12, top_y, left_w + 12, bottom_y - top_y - 12, COL_PANEL);
+        fill_rect(right_x - 12, top_y, right_w + 12, bottom_y - top_y - 12, COL_PANEL);
+        fill_rect(left_x - 12, top_y, 3, bottom_y - top_y - 12, COL_ACCENT);
+
+        draw_text(left_x, 96, "SETTINGS", COL_ACCENT, 2);
+        int sy = 124;
+        for (int i = 0; i < 10; ++i) {
+            fill_rect(left_x - 6, sy + i * 32 - 3, left_w + 6, 30, (i & 1) ? 0x00101A24 : 0x0014202C);
+        }
+        draw_setting_row(left_x, sy, left_w, "CPU", use_dynarec == 2 ? "Lightrec" : use_dynarec ? "Dynarec" : "Interpreter", NULL);
+        draw_setting_row(left_x, sy + 32, left_w, "Frameskip", ws_fskip_auto ? "Auto" : "Off", NULL);
+        draw_setting_row(left_x, sy + 64, left_w, "Picture", ws_sharp ? "Sharp" : "Smooth", NULL);
+        draw_setting_row(left_x, sy + 96, left_w, "Controller", ws_analog ? "DualShock" : "Digital", NULL);
+        snprintf(v, sizeof v, "%d%%", ws_clock_pct);
+        draw_setting_row(left_x, sy + 128, left_w, "CPU clock", v, NULL);
+        snprintf(v, sizeof v, "%d%%", ws_res_pct);
+        draw_setting_row(left_x, sy + 160, left_w, "Resolution", v, NULL);
+        draw_setting_row(left_x, sy + 192, left_w, "FXAA", !ws_fxaa ? "Off" : ws_fxaa == 1 ? "2x" : ws_fxaa == 2 ? "4x" : ws_fxaa == 3 ? "8x" : "16x", NULL);
+        draw_setting_row(left_x, sy + 224, left_w, "SPU renderer", ws_spu_pref ? "On" : "Off", NULL);
+        draw_setting_row(left_x, sy + 256, left_w, "Turbo CD", cd_turbo_v[cd_turbo_idx] == 1 ? "Off" : cd_turbo_idx == 1 ? "2x" : cd_turbo_idx == 2 ? "4x" : "8x", NULL);
+        draw_setting_row(left_x, sy + 288, left_w, "GPU", ws_rsx_pref ? "RSX" : "Software", NULL);
+
+        int wy = sy + 328;
+        draw_text(left_x, wy, "LEFT/TRIANGLE: SETTINGS", COL_ACCENT, 1); wy += 22;
+        draw_text(left_x, wy, "PAUSE MENU: SELECT+START", COL_HINT, 1); wy += 22;
+        if (CdromId[0]) {
+            snprintf(v, sizeof v, "SAVESTATE: %s.st0", CdromId);
+            draw_text(left_x, wy, v, COL_VALUE, 1); wy += 22;
+        }
+        if (jit_state == -1) { draw_text(left_x, wy, "JIT crashed last time - disabled", COL_WARN, 2); wy += 30; }
+        if (lr_crashed && use_dynarec != 2) draw_text(left_x, wy, "Lightrec did not exit cleanly", COL_WARN, 2);
+
+        snprintf(v, sizeof v, "GAMES  (%d)", ngames);
+        draw_text(right_x, 96, v, COL_ACCENT, 2);
+        if (ngames > list_rows && top + list_rows < ngames) {
+            snprintf(v, sizeof v, "%d-%d / %d", top + 1, top + list_rows, ngames);
+            draw_text_right(right_x + right_w, 100, v, COL_KEY, 1);
+        } else if (ngames) {
+            snprintf(v, sizeof v, "%d / %d", ngames, ngames);
+            draw_text_right(right_x + right_w, 100, v, COL_KEY, 1);
+        }
+
+        int ly = 126;
         if (!ngames) {
-            draw_text(40, 170, "No games found. Put .cue/.bin, .chd, .iso or .pbp in:", 0x00FFFFFF, 2);
-            draw_text(40, 230, BASE "/roms  or  /dev_hdd0/PSXISO", 0x00FFFF80, 2);
-            draw_text(40, 260, "BIOS (optional): " BASE "/system/scph5501.bin", 0x00C0C0C0, 2);
+            draw_text(right_x, ly + 8, "No games found.", COL_TEXT, 2);
+            draw_text(right_x, ly + 44, "Put .cue/.bin, .chd, .iso or .pbp in:", COL_HINT, 1);
+            draw_text(right_x, ly + 62, BASE "/roms", COL_VALUE, 1);
+            draw_text(right_x, ly + 80, "or /dev_hdd0/PSXISO", COL_VALUE, 1);
+            draw_text(right_x, ly + 112, "BIOS (optional):", COL_HINT, 1);
+            draw_text(right_x, ly + 130, BASE "/system/scph5501.bin", COL_VALUE, 1);
         }
-        for (int i = top; i < ngames && i < top + 10; i++) {
+        for (int i = top; i < ngames && i < top + list_rows; i++) {
             const char *n = strrchr(games[i], '/'); n = n ? n + 1 : games[i];
-            draw_text(40, 342 + (i - top) * 32, n, i == sel ? 0x00FFFF00 : 0x00FFFFFF, 2);
-            if (i == sel) draw_text(16, 342 + (i - top) * 32, ">", 0x00FFFF00, 2);
+            int ry = ly + (i - top) * 34;
+            if (i == sel) {
+                fill_rect(right_x - 8, ry - 4, right_w + 16, 30, COL_SEL_BG);
+                fill_rect(right_x - 8, ry - 4, 3, 30, COL_ACCENT);
+            }
+            snprintf(v, sizeof v, "%02d", i + 1);
+            draw_text(right_x, ry, v, i == sel ? COL_SEL_TXT : COL_KEY, 2);
+            draw_text_ellipsis(right_x + 48, ry, n, i == sel ? COL_SEL_TXT : COL_TEXT, 2, right_w - 56);
         }
-        draw_text(40, 110, stagemsg, 0x00FF8080, 2);
-        draw_text(40, sh - 50, "X: start   Triangle: CPU mode   Select: picture   Circle: 2x   L2: pad   SELECT+START in game: back to list   PS button: quit", 0x00C0C0C0, 2);
+        if (ngames > list_rows) {
+            int track_h = list_rows * 34 - 8;
+            fill_rect(sw - 20, ly, 4, track_h, 0x00202A36);
+            int thumb_h = track_h * list_rows / ngames;
+            if (thumb_h < 24) thumb_h = 24;
+            int span = ngames - list_rows;
+            int thumb_y = ly + (span > 0 ? (track_h - thumb_h) * top / span : 0);
+            fill_rect(sw - 20, thumb_y, 4, thumb_h, COL_ACCENT);
+        }
+
+        if (stagemsg[0]) draw_text(32, sh - 90, stagemsg, COL_WARN, 2);
+        fill_rect(0, sh - 46, sw, 46, COL_HEADER);
+        fill_rect(0, sh - 46, sw, 2, COL_ACCENT);
+        draw_text(24, sh - 31, "Up/Down Select   X Start   Left/Triangle Settings   Circle Back   PS Quit", COL_HINT, 1);
+        draw_text(24, sh - 16, "IN-GAME: SELECT+START - pause menu (save/load/exit)   PS Quit", COL_KEY, 1);
         present();
     }
 }
@@ -794,8 +1469,12 @@ static void menu(void)
 int main(int argc, char **argv)
 {
     mkdir(BASE "/saves", 0777); mkdir(BASE "/system", 0777); mkdir(BASE "/roms", 0777);
+    mkdir(BASE "/savestates", 0777);
+    mkdir("/dev_hdd0/PSXISO", 0777);
     mkdir("/dev_hdd0/tmp", 0777);
-    log_line("WiiStation PS3 standalone app start, build " __DATE__ " " __TIME__);
+    exfat_probe();
+    log_line("DarkStation PS3 standalone app start, build " __DATE__ " " __TIME__);
+    settings_load();
     sysUtilRegisterCallback(SYSUTIL_EVENT_SLOT0, sysutil_cb, NULL);
     if (!video_init()) { log_line("video init failed"); return 1; }
     hw_init();
@@ -816,7 +1495,23 @@ int main(int argc, char **argv)
     scan_all();
     log_line("entering menu");
     menu();
+    settings_save();
     aquit = 1;
     ioPadEnd();
     return 0;
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

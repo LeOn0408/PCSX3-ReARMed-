@@ -515,19 +515,38 @@ void gen_interupt(psxCP0Regs *cp0)
 static void lightrec_plugin_execute_internal(bool block_only)
 {
 	struct lightrec_registers *regs;
-	u32 flags, cycles_pcsx;
+	u32 flags;
+	s32 cycles_pcsx;
+	extern int stop;
+	extern void ws_lr_log(const char *fmt, ...);
 
 	regs = lightrec_get_registers(lightrec_state);
 	gen_interupt((psxCP0Regs *)regs->cp0);
-	cycles_pcsx = next_interupt - psxRegs.cycle;
-	assert((s32)cycles_pcsx > 0);
+	if (stop)
+		return;
+
+	cycles_pcsx = (s32)(next_interupt - psxRegs.cycle);
+	if (cycles_pcsx <= 0) {
+		static int warn;
+		if (warn++ < 8)
+			ws_lr_log("lightrec: late irq next_int=%u cycle=%u\n",
+				  (unsigned)next_interupt, (unsigned)psxRegs.cycle);
+		schedule_timeslice();
+		cycles_pcsx = (s32)(next_interupt - psxRegs.cycle);
+		if (cycles_pcsx <= 0)
+			cycles_pcsx = PSXCLK / 60;
+	}
 
 	// step during early boot so that 0x80030000 fastboot hack works
 	block_stepping = block_only;
 	if (block_only)
 		cycles_pcsx = 0;
+	/* Never let one JIT call run for more than a frame: the game may spin
+	 * in a BIOS wait loop and CD-ROM/SIO events must still be serviced. */
+	else if (cycles_pcsx > PSXCLK / 60)
+		cycles_pcsx = PSXCLK / 60;
 
-	u32 cycles_lightrec = cycles_pcsx * 1024;
+	u32 cycles_lightrec = (u32)cycles_pcsx * 1024;
 	static unsigned ws_ncall;
 	extern void ws_lr_log(const char *fmt, ...);
 	int ws_trace = ws_ncall < 16 || (ws_ncall % 200000) == 0;

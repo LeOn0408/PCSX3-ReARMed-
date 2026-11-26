@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WiiStation PS3 — UI template</title>
+<style>
+  :root{
+    --bg:#080b10; --panel:#111a24; --panel2:#162230; --line:#22303e;
+    --accent:#40c0ff; --accent2:#ffbe50; --text:#e0e8f0; --muted:#90a0a8;
+    --key:#708090; --sel:#304860; --warn:#ff7070;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:radial-gradient(1200px 700px at 70% 0%,#0e1720 0%,var(--bg) 60%);
+    color:var(--text);font:14px/1.35 "Segoe UI",system-ui,sans-serif;
+    display:grid;place-items:center;padding:18px;
+  }
+  .app{
+    width:min(1280px,100%);aspect-ratio:16/9;background:linear-gradient(180deg,#0b1118,#080b10);
+    border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;
+    box-shadow:0 30px 80px rgba(0,0,0,.55);
+  }
+  header{
+    display:flex;justify-content:space-between;align-items:center;padding:14px 22px;
+    background:linear-gradient(180deg,#12202c,#0d151e);border-bottom:1px solid var(--line);
+  }
+  .brand{font-weight:700;letter-spacing:.12em;font-size:15px;color:#fff}
+  .brand small{color:var(--accent);font-weight:600;letter-spacing:.18em;margin-left:10px;font-size:10px}
+  .fps{font-variant-numeric:tabular-nums;color:var(--accent2);border:1px solid #3a3320;background:#1a1710;
+    padding:4px 10px;border-radius:8px;font-size:12px;letter-spacing:.08em}
+  main{flex:1;display:grid;grid-template-columns:42% 1fr;gap:18px;padding:18px 22px;min-height:0}
+  .panel{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
+    border-radius:10px;padding:14px 16px;min-height:0;display:flex;flex-direction:column;position:relative}
+  .panel::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:3px;background:var(--accent)}
+  h2{margin:0 0 12px;font-size:12px;letter-spacing:.18em;color:var(--accent);font-weight:700}
+  .settings{overflow:auto}
+  .row{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;
+    padding:8px 10px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+  .row:hover,.row:focus{background:var(--sel);border-color:#3a5a78;outline:none}
+  .row .lbl{color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+  .row .val{color:#fff;font-weight:600;text-align:right;min-width:120px}
+  .row .key{color:var(--key);font-size:11px;min-width:74px;text-align:right}
+  .warn{margin-top:auto;padding-top:12px;color:var(--warn);font-size:12px;min-height:18px}
+  .games{overflow:hidden}
+  .games h2 span{color:var(--muted);font-weight:400;letter-spacing:0}
+  .list{overflow:auto;flex:1;padding-right:4px}
+  .game{display:grid;grid-template-columns:44px 1fr;gap:8px;align-items:center;padding:9px 10px;
+    border-radius:8px;cursor:pointer;border:1px solid transparent;color:var(--text)}
+  .game .no{color:var(--key);font-variant-numeric:tabular-nums;font-size:12px}
+  .game:hover{background:#1a2937;border-color:#2c455c}
+  .game.sel{background:var(--sel);border-color:var(--accent);color:#ffe060}
+  .game.sel .no{color:#ffe060}
+  .empty{color:var(--muted);padding:18px 10px;font-size:13px}
+  footer{
+    display:flex;gap:18px;flex-wrap:wrap;align-items:center;padding:10px 22px;border-top:1px solid var(--line);
+    background:#0a1118;color:var(--muted);font-size:11px;letter-spacing:.06em
+  }
+  footer b{color:var(--accent);font-weight:600}
+  @media (max-width:860px){
+    main{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+    .app{aspect-ratio:auto;height:calc(100vh - 36px)}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">WiiStation PS3 <small>UI TEMPLATE</small></div>
+    <div class="fps" id="fps">FPS 60</div>
+  </header>
+
+  <main>
+    <section class="panel settings">
+      <h2>SETTINGS</h2>
+      <div id="settings"></div>
+      <div class="warn" id="warn"></div>
+    </section>
+
+    <section class="panel games">
+      <h2>GAMES <span id="count">(0)</span></h2>
+      <div class="list" id="games"></div>
+    </section>
+  </main>
+
+  <footer>
+    <span><b>X</b> Start</span>
+    <span><b>Triangle</b> CPU</span>
+    <span><b>Square</b> Frameskip</span>
+    <span><b>Select</b> Picture</span>
+    <span><b>Circle</b> 2x</span>
+    <span><b>L2</b> Pad</span>
+    <span><b>←/→</b> Clock</span>
+    <span><b>R2</b> FXAA/CAS</span>
+    <span><b>Start</b> SPU</span>
+    <span><b>L3</b> Turbo</span>
+    <span><b>R3</b> GPU</span>
+    <span><b>SELECT+START</b> Back</span>
+    <span><b>PS</b> Quit</span>
+  </footer>
+</div>
+
+<script>
+  const settings = [
+    { label: "CPU",           values: ["Interpreter","Dynarec","Lightrec"],                         key: "Triangle", value: 1 },
+    { label: "Frameskip",     values: ["Off","Auto"],                                               key: "Square",   value: 0 },
+    { label: "Picture",       values: ["Smooth","Sharp"],                                           key: "Select",   value: 0 },
+    { label: "Controller",    values: ["Digital","DualShock"],                                      key: "L2",       value: 1 },
+    { label: "CPU clock",     values: ["33%","50%","75%","100%","125%","150%","200%"],              key: "←/→",     value: 3 },
+    { label: "2x resolution", values: ["Off","On","Fast"],                                          key: "Circle",   value: 0 },
+    { label: "FXAA/CAS",      values: ["Off","FXAA 2x","FXAA 4x","FXAA 8x","FXAA 16x","CAS Low","CAS High"], key: "R2", value: 3 },
+    { label: "SPU renderer",  values: ["Off","On"],                                                 key: "Start",    value: 1 },
+    { label: "Turbo CD",      values: ["Off","2x","4x","8x"],                                       key: "L3",       value: 0 },
+    { label: "GPU",           values: ["Software","RSX 1x","RSX 2x","RSX 3x","RSX 4x"],             key: "R3",       value: 0 }
+  ];
+
+  const games = [
+    "Dino Crisis",
+    "Silent Hill",
+    "Resident Evil 3 Nemesis",
+    "Final Fantasy VII",
+    "Chrono Trigger",
+    "Vagrant Story",
+    "Fear Effect",
+    "Syphon Filter 2"
+  ];
+
+  const settingsEl = document.getElementById("settings");
+  const gamesEl = document.getElementById("games");
+  const countEl = document.getElementById("count");
+  const warnEl = document.getElementById("warn");
+  const fpsEl = document.getElementById("fps");
+  let selectedGame = 0;
+
+  function renderSettings() {
+    settingsEl.innerHTML = "";
+    settings.forEach((s, i) => {
+      const row = document.createElement("div");
+      row.className = "row";
+      row.tabIndex = 0;
+      row.innerHTML =
+        `<span class="lbl">${s.label}</span>` +
+        `<span class="val">${s.values[s.value]}</span>` +
+        `<span class="key">[${s.key}]</span>`;
+      const cycle = () => {
+        s.value = (s.value + 1) % s.values.length;
+        row.querySelector(".val").textContent = s.values[s.value];
+      };
+      row.addEventListener("click", cycle);
+      row.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); cycle(); }
+      });
+      settingsEl.appendChild(row);
+    });
+  }
+
+  function renderGames() {
+    gamesEl.innerHTML = "";
+    countEl.textContent = `(${games.length})`;
+    if (!games.length) {
+      const d = document.createElement("div");
+      d.className = "empty";
+      d.textContent = "No games found. Put .cue/.bin/.chd/.iso/.pbp in /dev_hdd0/PSXISO or USRDIR/roms.";
+      gamesEl.appendChild(d);
+      return;
+    }
+    games.forEach((name, i) => {
+      const g = document.createElement("div");
+      g.className = "game" + (i === selectedGame ? " sel" : "");
+      g.tabIndex = 0;
+      g.innerHTML = `<span class="no">${String(i + 1).padStart(2, "0")}</span><span>${name}</span>`;
+      g.addEventListener("click", () => { selectedGame = i; renderGames(); });
+      g.addEventListener("dblclick", () => launch(name));
+      g.addEventListener("keydown", e => {
+        if (e.key === "Enter") launch(name);
+        if (e.key === "ArrowDown") { e.preventDefault(); selectedGame = Math.min(games.length - 1, selectedGame + 1); renderGames(); }
+        if (e.key === "ArrowUp") { e.preventDefault(); selectedGame = Math.max(0, selectedGame - 1); renderGames(); }
+      });
+      gamesEl.appendChild(g);
+    });
+    const sel = gamesEl.querySelector(".game.sel");
+    if (sel) sel.scrollIntoView({ block: "nearest" });
+  }
+
+  function launch(name) {
+    warnEl.textContent = `Запуск: ${name}`;
+    setTimeout(() => { warnEl.textContent = ""; }, 1800);
+  }
+
+  document.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      selectedGame = e.key === "ArrowDown"
+        ? Math.min(games.length - 1, selectedGame + 1)
+        : Math.max(0, selectedGame - 1);
+      renderGames();
+    }
+    if (e.key === "Enter") launch(games[selectedGame]);
+  });
+
+  setInterval(() => {
+    fpsEl.textContent = `FPS ${59 + (Math.random() < 0.7 ? 1 : 0)}`;
+  }, 1000);
+
+  renderSettings();
+  renderGames();
+</script>
+</body>
+</html>

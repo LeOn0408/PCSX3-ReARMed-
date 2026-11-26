@@ -2420,6 +2420,7 @@ static inline BOOL SetupSections_GT4(short x1, short y1, short x2, short y2, sho
 ////////////////////////////////////////////////////////////////////////
 #include "../spu/spu_job.h"
 static int spu_cap;
+static int spu_tw;
 extern void ws_spu_cap_add(const spu_prim_t *p);
 extern void ws_spu_sync(void);
 extern void ws_spu_flush(void);
@@ -2437,6 +2438,9 @@ static void spu_cap_poly(int nv,int pk,int tp,const short *x,const short *y,cons
  p.clip[0]=drawX; p.clip[1]=drawY; p.clip[2]=drawW; p.clip[3]=drawH;
  for(i=0;i<nv;i++){ p.x[i]=x[i]; p.y[i]=y[i]; if(y[i]<y0)y0=y[i]; if(y[i]>y1)y1=y[i]; if(tx){p.tx[i]=tx[i];p.ty[i]=ty[i];} p.col[i]=col[i]; }
  p.clx=clx; p.cly=cly; p.gm[0]=g_m1; p.gm[1]=g_m2; p.gm[2]=g_m3;
+ if(spu_tw && bUsingTWin)
+  p.pad1[0]=(int)(((TWin.xmask>>3)&0x1f)|(((TWin.ymask>>3)&0x1f)<<8)|
+                 (((TWin.Position.x0>>3)&0x1f)<<16)|(((TWin.Position.y0>>3)&0x1f)<<24));
  if(dshift==10 && interlacedMode && PSXDisplay.Interlaced && !PSXDisplay.Disabled) p.il=1+(gInterlaceLine&1);
  p.hi=(dshift==11);
  p.y0=y0<drawY?drawY:y0; p.y1=y1>drawH?drawH:y1;
@@ -2453,6 +2457,9 @@ static void spu_cap_common(spu_prim_t *p)
  p->setmask=sSetMask; p->tpx=GlobalTextAddrX; p->tpy=GlobalTextAddrY;
  p->clip[0]=drawX; p->clip[1]=drawY; p->clip[2]=drawW; p->clip[3]=drawH;
  p->gm[0]=g_m1; p->gm[1]=g_m2; p->gm[2]=g_m3;
+ if(spu_tw && bUsingTWin)
+  p->pad1[0]=(int)(((TWin.xmask>>3)&0x1f)|(((TWin.ymask>>3)&0x1f)<<8)|
+                   (((TWin.Position.x0>>3)&0x1f)<<16)|(((TWin.Position.y0>>3)&0x1f)<<24));
  spu_cap_il(p);
 }
 // pk 4: free sprite (x0/y0 = lx0/ly0 before DrawOffset, x1/y1 = DrawOffset, tx0/ty0 = texture origin, tx1/ty1 = w/h, col0 = clut word)
@@ -6767,7 +6774,9 @@ static void drawPoly4GT(unsigned char *baseAddr)
 
 static void DrawSoftwareSpriteTWin(unsigned char * baseAddr,int32_t w,int32_t h)
 {
- ws_spu_sync();
+ if(bCheckMask){ extern void ws_rsx_readback(void); if(ws_rsx_on) ws_rsx_readback(); spu_cap=0; }
+ else if(!spu_cap && ws_rsx_on) spu_cap=1;
+ else if(!spu_cap) ws_spu_sync();
  uint32_t *gpuData = (uint32_t *)baseAddr;
  short sx0,sy0,sx1,sy1,sx2,sy2,sx3,sy3;
  short tx0,ty0,tx1,ty1,tx2,ty2,tx3,ty3;
@@ -6791,16 +6800,16 @@ static void DrawSoftwareSpriteTWin(unsigned char * baseAddr,int32_t w,int32_t h)
     drawPoly4TEx4_TW_S(sx0,sy0,sx1,sy1,sx2,sy2,sx3,sy3,
                      tx0,ty0,tx1,ty1,tx2,ty2,tx3,ty3,
                      ((GETLE32(&gpuData[2])>>12) & 0x3f0), ((GETLE32(&gpuData[2])>>22) & 511));
-    return;
+    spu_cap=0; return;
    case 1:
     drawPoly4TEx8_TW_S(sx0,sy0,sx1,sy1,sx2,sy2,sx3,sy3,
                        tx0,ty0,tx1,ty1,tx2,ty2,tx3,ty3,
                        ((GETLE32(&gpuData[2])>>12) & 0x3f0), ((GETLE32(&gpuData[2])>>22) & 511));
-    return;
+    spu_cap=0; return;
    case 2:
     drawPoly4TD_TW_S(sx0,sy0,sx1,sy1,sx2,sy2,sx3,sy3,
                      tx0,ty0,tx1,ty1,tx2,ty2,tx3,ty3);
-    return;
+    spu_cap=0; return;
   }
 }
 
@@ -6916,7 +6925,8 @@ static void DrawSoftwareSprite(unsigned char * baseAddr,short w,short h,int32_t 
  unsigned char * pV;
  BOOL bWT,bWS;
 
- if(!hiOn && ws_spu_render_on) { spu_cap_sprite(w,h,tx,ty,GETLE32(&((uint32_t *)baseAddr)[2])); return; }
+ if(!hiOn && ws_spu_render_on && !bCheckMask) { spu_cap_sprite(w,h,tx,ty,GETLE32(&((uint32_t *)baseAddr)[2])); return; }
+ if(!hiOn && bCheckMask) { extern void ws_rsx_readback(void); ws_rsx_readback(); }
 
  sprtY = ly0;
  sprtX = lx0;
@@ -7849,3 +7859,7 @@ static void DrawSoftwareLineFlat_n(int32_t rgb)
 
 #endif // _IN_GPU
 ///////////////////////////////////////////////////////////////////////
+
+
+
+
