@@ -4,6 +4,12 @@ Standalone PS3 port of the PCSX-ReARMed lineage (PCSX3-ReARMed `ps3-port`).
 Personal build: the package bundles the user's own PS1 BIOS dump. Do not
 redistribute.
 
+## 01.29 — RSX safety limit (2026-12-05)
+
+- RSX resolution is capped at 200%. At 300% the GPU stopped flipping and the
+  app hung in `wait_prev_flip`.
+- `rsx-prof` now includes the active scale.
+
 ## 01.28 — RSX profiling (2026-12-05)
 
 - Added `rsx-prof` counters, logged every 600 frames: ms/frame for flush,

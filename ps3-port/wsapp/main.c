@@ -854,6 +854,7 @@ static void settings_normalize(void)
         if (ws_res_pct <= 100) ws_res_pct = ws_rsx_pref * 100;
         ws_rsx_pref = 1;
     }
+    if (ws_rsx_pref && ws_res_pct > 200) ws_res_pct = 200;   /* 300/400% hang the RSX */
     if (ws_rsx_pref) ws_hires = 0;
     else ws_hires = ws_res_pct >= 200 ? 1 : 0;
     if (ws_lang < 0 || ws_lang > 1) ws_lang = 0;
@@ -1272,6 +1273,7 @@ static void menu(void)
             int saved_hires = ws_hires; ws_rsx_on = 0;
             int rsx_scale = ws_res_pct;
             if (rsx_scale < 1) rsx_scale = 1;
+            if (rsx_scale > 200) rsx_scale = 200;
             if (ws_rsx_pref && fx_ok && rx_init(rsx_scale)) { ws_rsx_on = 1; ws_hires = 0; ws_rsx_reset(); if (!rx_ok) ws_rsx_on = 0; }
             if (!ws_rsx_on) ws_hires = saved_hires;
             if (!retro_load_game(&gi)) {

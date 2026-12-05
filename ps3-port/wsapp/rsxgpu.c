@@ -567,8 +567,8 @@ void ws_rsx_present(int sx, int sy, int w, int h)
     rx_pf_present += sysGetSystemTime() - t0;
     if (++rx_pc_frames >= RX_PROF_FRAMES) {
         double f = (double)rx_pc_frames;
-        ws_log("rsx-prof: %.2f ms/frame | flush %.2f copy %.2f upload %.2f readback %.2f wait %.2f | draws %u verts %u uploads %u reads %u\n",
-               rx_pf_present / 1000.0 / f, rx_pf_flush / 1000.0 / f, rx_pf_copy / 1000.0 / f,
+        ws_log("rsx-prof[%d%%]: %.2f ms/frame | flush %.2f copy %.2f upload %.2f readback %.2f wait %.2f | draws %u verts %u uploads %u reads %u\n",
+               rx_scale, rx_pf_present / 1000.0 / f, rx_pf_flush / 1000.0 / f, rx_pf_copy / 1000.0 / f,
                rx_pf_upload / 1000.0 / f, rx_pf_readback / 1000.0 / f, rx_pf_wait / 1000.0 / f,
                rx_pc_draws / rx_pc_frames, rx_pc_verts / rx_pc_frames,
                rx_pc_uploads / rx_pc_frames, rx_pc_reads / rx_pc_frames);
