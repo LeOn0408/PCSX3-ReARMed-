@@ -4,6 +4,12 @@ Standalone PS3 port of the PCSX-ReARMed lineage (PCSX3-ReARMed `ps3-port`).
 Personal build: the package bundles the user's own PS1 BIOS dump. Do not
 redistribute.
 
+## 01.28 — RSX profiling (2026-12-05)
+
+- Added `rsx-prof` counters, logged every 600 frames: ms/frame for flush,
+  copy, upload, readback and GPU wait, plus draws/verts/uploads/reads.
+- No rendering changes.
+
 ## 01.27 — DualShock icon (2026-12-05)
 
 - New XMB icon based on the supplied DualShock / PS1 EMU art.

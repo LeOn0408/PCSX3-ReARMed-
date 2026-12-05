@@ -38,6 +38,10 @@ static int rx_cx0, rx_cy0, rx_cx1, rx_cy1;      /* drawn since the last RT -> CP
 static unsigned rx_frames, rx_nprims, rx_nbatch;
 #define RX_LABEL 120
 static u32 rx_label;
+/* P0 profiling: microseconds per stage, reset every RX_PROF_FRAMES presents. */
+#define RX_PROF_FRAMES 600
+static u64 rx_pf_flush, rx_pf_copy, rx_pf_upload, rx_pf_readback, rx_pf_wait, rx_pf_present;
+static unsigned rx_pc_draws, rx_pc_verts, rx_pc_uploads, rx_pc_reads, rx_pc_frames;
 
 typedef struct { float x, y; u8 c[4]; float u, v; float pg[4]; float md[4]; float tw[4]; } rxv;   /* 68 bytes */
 #define RX_STRIDE ((u32)sizeof(rxv))
@@ -63,9 +67,10 @@ static int rx_wait_gpu(void)
     rsxFlushBuffer(ctx);
     volatile u32 *l = gcmGetLabelAddress(RX_LABEL);
     while (*l != rx_label) {
-        if (sysGetSystemTime() - t0 > 3000000) { ws_log("rsx: GPU did not finish within 3 s, renderer disabled\n"); rx_ok = 0; ws_rsx_on = 0; return 0; }
+        if (sysGetSystemTime() - t0 > 3000000) { rx_pf_wait += sysGetSystemTime() - t0; ws_log("rsx: GPU did not finish within 3 s, renderer disabled\n"); rx_ok = 0; ws_rsx_on = 0; return 0; }
         usleep(50);
     }
+    rx_pf_wait += sysGetSystemTime() - t0;
     return 1;
 }
 
@@ -113,6 +118,8 @@ static int rx_init(int n)
     rx_rb = (u8 *)memalign(1024 * 1024, rx_rb_size);
     if (!rx_rb || gcmMapMainMemory(rx_rb, rx_rb_size, &rx_rb_off) != 0) { rx_alloc_fail("readback staging"); return 0; }
     rx_ok = 1; rx_bound = 0; rx_texinval = 1;
+    rx_pf_flush = rx_pf_copy = rx_pf_upload = rx_pf_readback = rx_pf_wait = rx_pf_present = 0;
+    rx_pc_draws = rx_pc_verts = rx_pc_uploads = rx_pc_reads = rx_pc_frames = 0;
     ws_log("rsx: renderer ready, %dx scale (%ux%u target)\n", n, rx_W, rx_H);
     return 1;
 }
@@ -169,6 +176,8 @@ static void rx_bind_tex(void)
 static void rx_flush(void)
 {
     if (!rx_nv || !rx_ok) { rx_nv = 0; return; }
+    u64 t0 = sysGetSystemTime();
+    unsigned nv = rx_nv;
     RXW(102); RXT("flush %u verts blend %d scissor %d,%d %dx%d\n", rx_nv, rx_cur.blend, rx_cur.sx, rx_cur.sy, rx_cur.sw, rx_cur.sh);
     rx_bind_rt();
     if (rx_texinval) { rsxSetWaitForIdle(ctx); rsxInvalidateTextureCache(ctx, GCM_INVALIDATE_TEXTURE); rx_bind_tex(); rx_texinval = 0; }
@@ -201,6 +210,8 @@ static void rx_flush(void)
     rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, 0, rx_nv);
     RXW(104);
     rx_vstart += rx_nv; rx_nv = 0; rx_nbatch++;
+    rx_pf_flush += sysGetSystemTime() - t0;
+    rx_pc_draws++; rx_pc_verts += nv;
 }
 
 /* 2D engine copies in tiles of at most 1024 x 512 (the largest size seen working; bigger single transfers hung the GPU at 2x) */
@@ -220,6 +231,7 @@ static void rx_xfer(u8 mode, u32 dst, u32 dpitch, u32 dx, u32 dy, u32 src, u32 s
 static void rx_copy_dirty(void)
 {
     if (rx_cx1 <= rx_cx0 || !rx_ok) return;
+    u64 t0 = sysGetSystemTime();
     RXW(105); RXT("copy_dirty\n");
     rx_flush();
     rsxSetWaitForIdle(ctx);
@@ -229,6 +241,7 @@ static void rx_copy_dirty(void)
     rsxSetWaitForIdle(ctx);
     rx_texinval = 1;
     rx_cd_clear();
+    rx_pf_copy += sysGetSystemTime() - t0;
 }
 
 /* 1x CPU pixels (psxVuw rect) -> RT and CP at N x, nearest */
@@ -244,6 +257,7 @@ static void rx_upload(int x, int y, int w, int h)
             return;
         }
     }
+    u64 t0 = sysGetSystemTime();
     RXW(106); RXT("upload %d,%d %dx%d\n", x, y, w, h);
     rx_flush();
     rsxSetWaitForIdle(ctx);
@@ -283,6 +297,8 @@ static void rx_upload(int x, int y, int w, int h)
     rsxSetWaitForIdle(ctx);
     rx_texinval = 1;
     rx_up_pos += (bytes + 127) & ~127u;
+    rx_pf_upload += sysGetSystemTime() - t0;
+    rx_pc_uploads++;
 }
 
 /* find what the CPU changed in psxVuw since the shadow copy and send it to the RSX.  Consecutive changed rows are
@@ -320,6 +336,7 @@ static void rx_cpu_sync_up(void)
 void ws_rsx_readback(void)
 {
     if (!ws_rsx_on || !rx_ok || !psxVuw) { ws_spu_busy = 0; return; }   /* psxVuw is NULL until the GPU plugin has opened */
+    u64 t0 = sysGetSystemTime();
     RXW(107); RXT("readback dirty %d,%d-%d,%d\n", rx_dx0, rx_dy0, rx_dx1, rx_dy1);
     rx_cpu_sync_up();   /* CPU writes made since the last prim must reach the GPU before its data is read back over them */
     rx_cpu_maybe = 1;
@@ -346,6 +363,8 @@ void ws_rsx_readback(void)
         }
         rx_dirty_clear();
     }
+    rx_pf_readback += sysGetSystemTime() - t0;
+    rx_pc_reads++;
     ws_spu_busy = 0;
 }
 
@@ -529,6 +548,7 @@ static void fx_run_rt(int sx, int sy, int w, int h)
 void ws_rsx_present(int sx, int sy, int w, int h)
 {
     if (!rx_ok) return;
+    u64 t0 = sysGetSystemTime();
     RXW(109); RXT("present %d,%d %dx%d\n", sx, sy, w, h);
     rx_cpu_sync_up();
     rx_flush();
@@ -544,6 +564,17 @@ void ws_rsx_present(int sx, int sy, int w, int h)
     rx_frames++;
     if (rx_frames <= 3 || (rx_frames % 1800) == 0) ws_log("rsx: frame %u prims %u batches %u (rect %d,%d %dx%d)\n", rx_frames, rx_nprims, rx_nbatch, sx, sy, w, h);
     rx_nprims = rx_nbatch = 0;
+    rx_pf_present += sysGetSystemTime() - t0;
+    if (++rx_pc_frames >= RX_PROF_FRAMES) {
+        double f = (double)rx_pc_frames;
+        ws_log("rsx-prof: %.2f ms/frame | flush %.2f copy %.2f upload %.2f readback %.2f wait %.2f | draws %u verts %u uploads %u reads %u\n",
+               rx_pf_present / 1000.0 / f, rx_pf_flush / 1000.0 / f, rx_pf_copy / 1000.0 / f,
+               rx_pf_upload / 1000.0 / f, rx_pf_readback / 1000.0 / f, rx_pf_wait / 1000.0 / f,
+               rx_pc_draws / rx_pc_frames, rx_pc_verts / rx_pc_frames,
+               rx_pc_uploads / rx_pc_frames, rx_pc_reads / rx_pc_frames);
+        rx_pf_flush = rx_pf_copy = rx_pf_upload = rx_pf_readback = rx_pf_wait = rx_pf_present = 0;
+        rx_pc_draws = rx_pc_verts = rx_pc_uploads = rx_pc_reads = rx_pc_frames = 0;
+    }
     frame_have = 1; lw = w; lh = h;
 }
 
