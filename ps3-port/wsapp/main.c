@@ -924,20 +924,20 @@ static const char *tr(const char *en, const char *ru) { return ws_lang ? ru : en
 static const char *settings_label(int row)
 {
     switch (row) {
-    case 0: return "CPU core";
-    case 1: return "Frameskip";
-    case 2: return "Picture";
-    case 3: return "Controller";
-    case 4: return "CPU clock";
-    case 5: return "Resolution";
+    case 0: return tr("CPU core", "Ядро CPU");
+    case 1: return tr("Frameskip", "Пропуск кадров");
+    case 2: return tr("Picture", "Картинка");
+    case 3: return tr("Controller", "Контроллер");
+    case 4: return tr("CPU clock", "Частота CPU");
+    case 5: return tr("Resolution", "Разрешение");
     case 6: return "FXAA";
-    case 7: return "SPU renderer";
-    case 8: return "Turbo CD";
+    case 7: return tr("SPU renderer", "SPU-рендер");
+    case 8: return tr("Turbo CD", "Турбо CD");
     case 9: return "GPU";
-    case 10: return "FPS overlay";
-    case 11: return "Language";
-    case 12: return "Save manager";
-    default: return "Memory cards";
+    case 10: return tr("FPS overlay", "FPS-оверлей");
+    case 11: return tr("Language", "Язык");
+    case 12: return tr("Save manager", "Сейвстейты");
+    default: return tr("Memory cards", "Карты памяти");
     }
 }
 static void settings_value(int row, char *v, size_t n)
@@ -945,20 +945,20 @@ static void settings_value(int row, char *v, size_t n)
     static const char *fx[] = { "Off", "2x", "4x", "8x", "16x" };
     static const char *turbo[] = { "Off", "2x", "4x", "8x" };
     switch (row) {
-    case 0: snprintf(v, n, "%s", use_dynarec == 2 ? "Lightrec" : use_dynarec ? "Dynarec" : "Interpreter"); break;
-    case 1: snprintf(v, n, "%s", ws_fskip_auto ? "Auto" : "Off"); break;
-    case 2: snprintf(v, n, "%s", ws_sharp ? "Sharp" : "Smooth"); break;
-    case 3: snprintf(v, n, "%s", ws_analog ? "DualShock" : "Digital"); break;
+    case 0: snprintf(v, n, "%s", use_dynarec == 2 ? "Lightrec" : use_dynarec ? tr("Dynarec", "Динарек") : tr("Interpreter", "Интерпретатор")); break;
+    case 1: snprintf(v, n, "%s", ws_fskip_auto ? tr("Auto", "Авто") : tr("Off", "Выкл")); break;
+    case 2: snprintf(v, n, "%s", ws_sharp ? tr("Sharp", "Резкая") : tr("Smooth", "Гладкая")); break;
+    case 3: snprintf(v, n, "%s", ws_analog ? "DualShock" : tr("Digital", "Цифровой")); break;
     case 4: snprintf(v, n, "%d%%", ws_clock_pct); break;
     case 5: snprintf(v, n, "%d%%", ws_res_pct); break;
     case 6: snprintf(v, n, "%s", fx[ws_fxaa]); break;
-    case 7: snprintf(v, n, "%s", ws_spu_pref ? "On" : "Off"); break;
+    case 7: snprintf(v, n, "%s", ws_spu_pref ? tr("On", "Вкл") : tr("Off", "Выкл")); break;
     case 8: snprintf(v, n, "%s", turbo[cd_turbo_idx]); break;
-    case 9: snprintf(v, n, "%s", ws_rsx_pref ? "RSX" : "Software"); break;
-    case 10: snprintf(v, n, "%s", ws_show_fps ? "On" : "Off"); break;
-    case 11: snprintf(v, n, "%s", ws_lang ? "Russian" : "English"); break;
-    case 12: snprintf(v, n, "%s", "OPEN"); break;
-    default: snprintf(v, n, "%s", "OPEN"); break;
+    case 9: snprintf(v, n, "%s", ws_rsx_pref ? "RSX" : tr("Software", "Программный")); break;
+    case 10: snprintf(v, n, "%s", ws_show_fps ? tr("On", "Вкл") : tr("Off", "Выкл")); break;
+    case 11: snprintf(v, n, "%s", ws_lang ? tr("Russian", "Русский") : tr("English", "Английский")); break;
+    case 12: snprintf(v, n, "%s", tr("OPEN", "ОТКРЫТЬ")); break;
+    default: snprintf(v, n, "%s", tr("OPEN", "ОТКРЫТЬ")); break;
     }
 }
 
@@ -1055,7 +1055,7 @@ static void manager_screen(const char *title_en, const char *title_ru,
                      copy_file(src, dst) ? "OK" : "FAILED");
         }
         if (p & 256 && n) {
-            if (!confirm) { confirm = 1; snprintf(status, sizeof status, "press SQUARE again to delete"); }
+            if (!confirm) { confirm = 1; snprintf(status, sizeof status, "%s", tr("press SQUARE again to delete", "нажмите SQUARE ещё раз для удаления")); }
             else {
                 char src[700];
                 snprintf(src, sizeof src, "%s/%s", dir, names[sel]);
@@ -1063,13 +1063,13 @@ static void manager_screen(const char *title_en, const char *title_ru,
                 n = list_ext(dir, ext, names, 64);
                 if (sel >= n) sel = n ? n - 1 : 0;
                 confirm = 0;
-                snprintf(status, sizeof status, "deleted");
+                snprintf(status, sizeof status, "%s", tr("deleted", "удалено"));
             }
         }
         clear_screen(COL_BG);
         fill_rect(0, 0, sw, 70, COL_HEADER);
         fill_rect(0, 70, sw, 3, COL_ACCENT);
-        draw_text(32, 12, title_en, 0x00FFFFFF, 3);
+        draw_text(32, 12, ws_lang ? title_ru : title_en, 0x00FFFFFF, 3);
         draw_text(32, 56, dir, 0x0060A0C0, 1);
         int x = 64, y = 100, w = sw - 128, rh = 34;
         fill_rect(x - 12, y - 12, w + 24, rh * 15 + 24, COL_PANEL);
@@ -1085,20 +1085,20 @@ static void manager_screen(const char *title_en, const char *title_ru,
             draw_text(x, ry, names[i], i == sel ? COL_SEL_TXT : COL_TEXT, 2);
             draw_text_right(x + w, ry, sz, COL_VALUE, 2);
         }
-        if (!n) draw_text(x, y, "No files.", COL_HINT, 2);
+        if (!n) draw_text(x, y, tr("No files.", "Файлов нет."), COL_HINT, 2);
         draw_text(32, sh - 66, status, COL_VALUE, 1);
-        draw_text(32, sh - 40, "X backup   SQUARE delete   CIRCLE back", COL_HINT, 1);
+        draw_text(32, sh - 40, tr("X backup   SQUARE delete   CIRCLE back", "X бэкап   SQUARE удалить   CIRCLE назад"), COL_HINT, 1);
         present();
     }
 }
 static void savestate_manager(void)
 {
-    manager_screen("SAVE STATES", "SAVE STATES", BASE "/savestates", ".st0");
+    manager_screen("SAVE STATES", "СОХРАНЕНИЯ", BASE "/savestates", ".st0");
 }
 
 static void card_manager(void)
 {
-    manager_screen("MEMORY CARDS", "MEMORY CARDS", BASE "/saves", ".mcd");
+    manager_screen("MEMORY CARDS", "КАРТЫ ПАМЯТИ", BASE "/saves", ".mcd");
 }
 static void settings_menu(void)
 {
@@ -1119,8 +1119,8 @@ static void settings_menu(void)
         clear_screen(COL_BG);
         fill_rect(0, 0, sw, 70, COL_HEADER);
         fill_rect(0, 70, sw, 3, COL_ACCENT);
-        draw_text(32, 12, "SETTINGS", 0x00FFFFFF, 3);
-        draw_text(32, 56, "DuckStation-style configuration", 0x0060A0C0, 1);
+        draw_text(32, 12, tr("SETTINGS", "НАСТРОЙКИ"), 0x00FFFFFF, 3);
+        draw_text(32, 56, tr("DuckStation-style configuration", "Настройки эмулятора"), 0x0060A0C0, 1);
 
         int x = 80, y = 112, w = sw - 160, rh = 34;
         fill_rect(x - 18, y - 14, w + 36, rh * SETTINGS_ROWS + 28, COL_PANEL);
@@ -1132,7 +1132,8 @@ static void settings_menu(void)
             snprintf(shown, sizeof shown, "< %s >", value);
             draw_setting_row(x, ry, w, settings_label(i), shown, NULL);
         }
-        draw_text(32, sh - 40, "UP/DOWN select   LEFT/RIGHT change   CIRCLE back", COL_HINT, 1);
+        draw_text(32, sh - 40, tr("UP/DOWN select   LEFT/RIGHT change   CIRCLE back",
+                                  "ВВЕРХ/ВНИЗ выбор   ВЛЕВО/ВПРАВО изменить   CIRCLE назад"), COL_HINT, 1);
         present();
     }
 }
@@ -1143,7 +1144,12 @@ static int in_game_menu(void)
 {
     int sel = 0;
     char status[64] = "";
-    static const char *items[] = { "RESUME", "SAVE STATE", "LOAD STATE", "EXIT TO GAME MENU" };
+    static const char *items[][2] = {
+        { "RESUME", "ПРОДОЛЖИТЬ" },
+        { "SAVE STATE", "СОХРАНИТЬ" },
+        { "LOAD STATE", "ЗАГРУЗИТЬ" },
+        { "EXIT TO GAME MENU", "ВЫЙТИ В МЕНЮ" }
+    };
     const int n = 4;
 
     prev_btn[0] = prev_btn[1] = ~0u;
@@ -1163,7 +1169,7 @@ static int in_game_menu(void)
                 case 1: {
                     savestates_select_slot(0);
                     int ok = SaveState();
-                    snprintf(status, sizeof status, ok ? "STATE SAVED (SLOT 0)" : "SAVE FAILED");
+                    snprintf(status, sizeof status, "%s", ok ? tr("STATE SAVED (SLOT 0)", "СОСТОЯНИЕ СОХРАНЕНО (СЛОТ 0)") : tr("SAVE FAILED", "ОШИБКА СОХРАНЕНИЯ"));
                     log_line(ok ? "quicksave ok" : "quicksave failed");
                     break;
                 }
@@ -1174,10 +1180,10 @@ static int in_game_menu(void)
                     log_line(ok ? "quickload ok" : "quickload failed");
                     if (ok) {
                         audio_reset_ring();
-                        toast_show("STATE LOADED", 0x00FFE060);
+                        toast_show(tr("STATE LOADED", "СОСТОЯНИЕ ЗАГРУЖЕНО"), 0x00FFE060);
                         return 0;
                     }
-                    snprintf(status, sizeof status, "LOAD FAILED");
+                    snprintf(status, sizeof status, "%s", tr("LOAD FAILED", "ОШИБКА ЗАГРУЗКИ"));
                     break;
                 }
                 case 3: return 1;
@@ -1190,15 +1196,15 @@ static int in_game_menu(void)
             int px = (sw - pw) / 2, py = (sh - ph) / 2;
             fill_rect(px, py, pw, ph, 0x00162030);
             fill_rect(px, py, 4, ph, 0x0040C0FF);
-            draw_text(px + 28, py + 22, "PAUSED", 0x0040C0FF, 3);
+            draw_text(px + 28, py + 22, tr("PAUSED", "ПАУЗА"), 0x0040C0FF, 3);
             for (int i = 0; i < n; ++i) {
                 int y = py + 96 + i * 46;
                 if (i == sel) fill_rect(px + 20, y - 6, pw - 40, 40, 0x00304860);
                 draw_text(px + 32, y, i == sel ? ">" : " ", 0x00FFE060, 3);
-                draw_text(px + 64, y, items[i], i == sel ? 0x00FFE060 : 0x00E0E8F0, 3);
+                draw_text(px + 64, y, items[i][ws_lang ? 1 : 0], i == sel ? 0x00FFE060 : 0x00E0E8F0, 3);
             }
             if (status[0]) draw_text(px + 28, py + ph - 62, status, 0x00FFE060, 2);
-            draw_text(px + 28, py + ph - 30, "X select   O back   SELECT+START back", 0x0090A0A8, 1);
+            draw_text(px + 28, py + ph - 30, tr("X select   O back   SELECT+START back", "X выбор   O назад   SELECT+START назад"), 0x0090A0A8, 1);
         }
         present();
         wait_prev_flip();
@@ -1244,7 +1250,7 @@ static void menu(void)
                 base = base ? base + 1 : gpath + 4;
                 snprintf(local_path, sizeof local_path, "/dev_hdd0/PSXISO/%s", base);
                 clear_screen(0);
-                draw_text(24, 24, "COPYING FROM USB...", COL_VALUE, 2);
+                draw_text(24, 24, tr("COPYING FROM USB...", "КОПИРОВАНИЕ С USB..."), COL_VALUE, 2);
                 present();
                 snprintf(line, sizeof line, "usb copy: %s -> %s", gpath + 4, local_path);
                 log_line(line);
@@ -1368,7 +1374,7 @@ static void menu(void)
         fill_rect(0, 0, sw, 70, COL_HEADER);
         fill_rect(0, 70, sw, 3, COL_ACCENT);
         draw_text(32, 12, "DarkStation PS3", 0x00FFFFFF, 3);
-        draw_text(32, 56, "PS1 CLASSICS  /  PLAYSTATION EMULATOR", 0x0060A0C0, 1);
+        draw_text(32, 56, tr("PS1 CLASSICS  /  PLAYSTATION EMULATOR", "PS1 КЛАССИКА  /  ЭМУЛЯТОР PLAYSTATION"), 0x0060A0C0, 1);
         {
             char fb[32];
             int bw = 140, bh = 30, bx = sw - 32 - bw, by = 20;
@@ -1389,35 +1395,35 @@ static void menu(void)
         fill_rect(right_x - 12, top_y, right_w + 12, bottom_y - top_y - 12, COL_PANEL);
         fill_rect(left_x - 12, top_y, 3, bottom_y - top_y - 12, COL_ACCENT);
 
-        draw_text(left_x, 96, "SETTINGS", COL_ACCENT, 2);
+        draw_text(left_x, 96, tr("SETTINGS", "НАСТРОЙКИ"), COL_ACCENT, 2);
         int sy = 124;
         for (int i = 0; i < 10; ++i) {
             fill_rect(left_x - 6, sy + i * 32 - 3, left_w + 6, 30, (i & 1) ? 0x00101A24 : 0x0014202C);
         }
-        draw_setting_row(left_x, sy, left_w, "CPU", use_dynarec == 2 ? "Lightrec" : use_dynarec ? "Dynarec" : "Interpreter", NULL);
-        draw_setting_row(left_x, sy + 32, left_w, "Frameskip", ws_fskip_auto ? "Auto" : "Off", NULL);
-        draw_setting_row(left_x, sy + 64, left_w, "Picture", ws_sharp ? "Sharp" : "Smooth", NULL);
-        draw_setting_row(left_x, sy + 96, left_w, "Controller", ws_analog ? "DualShock" : "Digital", NULL);
+        draw_setting_row(left_x, sy, left_w, tr("CPU", "CPU"), use_dynarec == 2 ? "Lightrec" : use_dynarec ? tr("Dynarec", "Динарек") : tr("Interpreter", "Интерпретатор"), NULL);
+        draw_setting_row(left_x, sy + 32, left_w, tr("Frameskip", "Пропуск кадров"), ws_fskip_auto ? tr("Auto", "Авто") : tr("Off", "Выкл"), NULL);
+        draw_setting_row(left_x, sy + 64, left_w, tr("Picture", "Картинка"), ws_sharp ? tr("Sharp", "Резкая") : tr("Smooth", "Гладкая"), NULL);
+        draw_setting_row(left_x, sy + 96, left_w, tr("Controller", "Контроллер"), ws_analog ? "DualShock" : tr("Digital", "Цифровой"), NULL);
         snprintf(v, sizeof v, "%d%%", ws_clock_pct);
-        draw_setting_row(left_x, sy + 128, left_w, "CPU clock", v, NULL);
+        draw_setting_row(left_x, sy + 128, left_w, tr("CPU clock", "Частота CPU"), v, NULL);
         snprintf(v, sizeof v, "%d%%", ws_res_pct);
-        draw_setting_row(left_x, sy + 160, left_w, "Resolution", v, NULL);
-        draw_setting_row(left_x, sy + 192, left_w, "FXAA", !ws_fxaa ? "Off" : ws_fxaa == 1 ? "2x" : ws_fxaa == 2 ? "4x" : ws_fxaa == 3 ? "8x" : "16x", NULL);
-        draw_setting_row(left_x, sy + 224, left_w, "SPU renderer", ws_spu_pref ? "On" : "Off", NULL);
-        draw_setting_row(left_x, sy + 256, left_w, "Turbo CD", cd_turbo_v[cd_turbo_idx] == 1 ? "Off" : cd_turbo_idx == 1 ? "2x" : cd_turbo_idx == 2 ? "4x" : "8x", NULL);
-        draw_setting_row(left_x, sy + 288, left_w, "GPU", ws_rsx_pref ? "RSX" : "Software", NULL);
+        draw_setting_row(left_x, sy + 160, left_w, tr("Resolution", "Разрешение"), v, NULL);
+        draw_setting_row(left_x, sy + 192, left_w, "FXAA", !ws_fxaa ? tr("Off", "Выкл") : ws_fxaa == 1 ? "2x" : ws_fxaa == 2 ? "4x" : ws_fxaa == 3 ? "8x" : "16x", NULL);
+        draw_setting_row(left_x, sy + 224, left_w, tr("SPU renderer", "SPU-рендер"), ws_spu_pref ? tr("On", "Вкл") : tr("Off", "Выкл"), NULL);
+        draw_setting_row(left_x, sy + 256, left_w, tr("Turbo CD", "Турбо CD"), cd_turbo_v[cd_turbo_idx] == 1 ? tr("Off", "Выкл") : cd_turbo_idx == 1 ? "2x" : cd_turbo_idx == 2 ? "4x" : "8x", NULL);
+        draw_setting_row(left_x, sy + 288, left_w, "GPU", ws_rsx_pref ? "RSX" : tr("Software", "Программный"), NULL);
 
         int wy = sy + 328;
-        draw_text(left_x, wy, "LEFT/TRIANGLE: SETTINGS", COL_ACCENT, 1); wy += 22;
-        draw_text(left_x, wy, "PAUSE MENU: SELECT+START", COL_HINT, 1); wy += 22;
+        draw_text(left_x, wy, tr("LEFT/TRIANGLE: SETTINGS", "ВЛЕВО/TRIANGLE: НАСТРОЙКИ"), COL_ACCENT, 1); wy += 22;
+        draw_text(left_x, wy, tr("PAUSE MENU: SELECT+START", "ПАУЗА: SELECT+START"), COL_HINT, 1); wy += 22;
         if (CdromId[0]) {
-            snprintf(v, sizeof v, "SAVESTATE: %s.st0", CdromId);
+            snprintf(v, sizeof v, "%s: %s.st0", tr("SAVESTATE", "СЕЙВСТЕЙТ"), CdromId);
             draw_text(left_x, wy, v, COL_VALUE, 1); wy += 22;
         }
-        if (jit_state == -1) { draw_text(left_x, wy, "JIT crashed last time - disabled", COL_WARN, 2); wy += 30; }
-        if (lr_crashed && use_dynarec != 2) draw_text(left_x, wy, "Lightrec did not exit cleanly", COL_WARN, 2);
+        if (jit_state == -1) { draw_text(left_x, wy, tr("JIT crashed last time - disabled", "JIT падал в прошлый раз - отключён"), COL_WARN, 2); wy += 30; }
+        if (lr_crashed && use_dynarec != 2) draw_text(left_x, wy, tr("Lightrec did not exit cleanly", "Lightrec завершился с ошибкой"), COL_WARN, 2);
 
-        snprintf(v, sizeof v, "GAMES  (%d)", ngames);
+        snprintf(v, sizeof v, "%s  (%d)", tr("GAMES", "ИГРЫ"), ngames);
         draw_text(right_x, 96, v, COL_ACCENT, 2);
         if (ngames > list_rows && top + list_rows < ngames) {
             snprintf(v, sizeof v, "%d-%d / %d", top + 1, top + list_rows, ngames);
@@ -1429,11 +1435,11 @@ static void menu(void)
 
         int ly = 126;
         if (!ngames) {
-            draw_text(right_x, ly + 8, "No games found.", COL_TEXT, 2);
-            draw_text(right_x, ly + 44, "Put .cue/.bin, .chd, .iso or .pbp in:", COL_HINT, 1);
+            draw_text(right_x, ly + 8, tr("No games found.", "Игры не найдены."), COL_TEXT, 2);
+            draw_text(right_x, ly + 44, tr("Put .cue/.bin, .chd, .iso or .pbp in:", "Положите .cue/.bin, .chd, .iso или .pbp в:"), COL_HINT, 1);
             draw_text(right_x, ly + 62, BASE "/roms", COL_VALUE, 1);
-            draw_text(right_x, ly + 80, "or /dev_hdd0/PSXISO", COL_VALUE, 1);
-            draw_text(right_x, ly + 112, "BIOS (optional):", COL_HINT, 1);
+            draw_text(right_x, ly + 80, tr("or /dev_hdd0/PSXISO", "или /dev_hdd0/PSXISO"), COL_VALUE, 1);
+            draw_text(right_x, ly + 112, tr("BIOS (optional):", "BIOS (необязательно):"), COL_HINT, 1);
             draw_text(right_x, ly + 130, BASE "/system/scph5501.bin", COL_VALUE, 1);
         }
         for (int i = top; i < ngames && i < top + list_rows; i++) {
@@ -1460,8 +1466,10 @@ static void menu(void)
         if (stagemsg[0]) draw_text(32, sh - 90, stagemsg, COL_WARN, 2);
         fill_rect(0, sh - 46, sw, 46, COL_HEADER);
         fill_rect(0, sh - 46, sw, 2, COL_ACCENT);
-        draw_text(24, sh - 31, "Up/Down Select   X Start   Left/Triangle Settings   Circle Back   PS Quit", COL_HINT, 1);
-        draw_text(24, sh - 16, "IN-GAME: SELECT+START - pause menu (save/load/exit)   PS Quit", COL_KEY, 1);
+        draw_text(24, sh - 31, tr("Up/Down Select   X Start   Left/Triangle Settings   Circle Back   PS Quit",
+                                  "Вверх/Вниз выбор   X запуск   Влево/Triangle настройки   Circle назад   PS выход"), COL_HINT, 1);
+        draw_text(24, sh - 16, tr("IN-GAME: SELECT+START - pause menu (save/load/exit)   PS Quit",
+                                  "В ИГРЕ: SELECT+START - пауза (сохранить/загрузить/выход)   PS выход"), COL_KEY, 1);
         present();
     }
 }

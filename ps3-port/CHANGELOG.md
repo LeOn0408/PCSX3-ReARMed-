@@ -4,6 +4,13 @@ Standalone PS3 port of the PCSX-ReARMed lineage (PCSX3-ReARMed `ps3-port`).
 Personal build: the package bundles the user's own PS1 BIOS dump. Do not
 redistribute.
 
+## 01.26 — Russian UI (2026-12-05)
+
+- Settings screen, pause menu, save/memory-card managers and the main menu
+  are translated to Russian when Language is set to Russian.
+- Values (On/Off/Auto, CPU core, picture mode) follow the selected language.
+- No emulation changes.
+
 ## 01.25 — first release (2026-11-22)
 
 Base: upstream `Jayglass1/PCSX3-ReARMed-` `ps3-port` @ `0b940ce`
