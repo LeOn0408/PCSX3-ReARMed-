@@ -1,4 +1,4 @@
-# WiiStation PS3 port (PCSX-ReARMed lineage)
+# DarkStation PS3
 
 Standalone PS3 homebrew build (PSL1GHT, ppu-gcc 7.2.0).
 
@@ -31,3 +31,9 @@ through the FXAA pass. The CPU keeps a 1x VRAM that is refreshed by readback whe
 Limitations: no mask-bit test, no dither, no interlace line skipping; texture-window primitives and lines are drawn
 on the CPU at 1x (visible as low-res elements at 2x-4x). Disables the SPU renderer and the old 2x option while active.
 Log lines starting with `rsx:` go to /dev_hdd0/tmp/wiistation_app.log.
+
+## License
+
+DarkStation PS3 is distributed under the GNU General Public License, version 2.
+See `../LICENSE` and `../NOTICE`. Third-party components keep their own licenses.
+BIOS dumps and game images are not part of the project and are not licensed.

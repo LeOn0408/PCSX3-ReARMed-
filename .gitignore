@@ -1,3 +1,7 @@
+# local planning notes
+AGENTS.md
+PLAN.md
+
 # build output
 ps3-port/wsapp/build/
 ps3-port/build/
@@ -5,3 +9,19 @@ ps3-port/wsps3/obj/
 ps3-port/wsps3/libws.a
 ps3-port/wsps3/*.bak
 ps3-port/wsps3/*.bak2
+
+# local packages and build products
+PKG/
+*.pkg
+*.gnpdrm.pkg
+*.self
+*.elf
+
+# BIOS dumps and disc images (never commit)
+SCPH*.BIN
+SCPH*.bin
+scph*.bin
+*.cue
+*.iso
+*.chd
+*.pbp

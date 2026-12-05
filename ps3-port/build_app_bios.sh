@@ -1,5 +1,5 @@
 #!/bin/sh
-# Personal WiiStation PS3 build with the user's own PS1 BIOS bundled.
+# Personal DarkStation PS3 build with the user's own PS1 BIOS bundled.
 # Do not redistribute the resulting package.
 set -e
 

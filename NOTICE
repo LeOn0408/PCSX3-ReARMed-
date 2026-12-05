@@ -1,0 +1,38 @@
+DarkStation PS3
+===============
+
+DarkStation PS3 is a standalone PlayStation 3 port of the PCSX3-ReARMed /
+PCSX-ReARMed / PCSX lineage.
+
+Copyright (C) 2026 DarkStation PS3 contributors.
+Copyright (C) 2026 Jayglass1 and contributors (PCSX3-ReARMed PS3 port).
+Copyright (C) 2012-2026 notaz, libretro and contributors (PCSX-ReARMed).
+Copyright (C) 2000-2010 PCSX Team and contributors (PCSX).
+
+This program is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License, version 2, as published by the
+Free Software Foundation.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program; if not, see <https://www.gnu.org/licenses/>.
+
+The upstream PCSX3-ReARMed repository does not ship a separate LICENSE file.
+The emulator core is derived from PCSX-ReARMed and is therefore covered by the
+GNU General Public License, version 2. Original non-GPL contributions remain
+the property of their authors.
+
+Bundled third-party components keep their own licenses; see the source tree
+(deps/lightrec, deps/lightning, deps/libchdr, FatFs, and others).
+
+This repository does not include or license:
+
+- PlayStation BIOS dumps (for example SCPH1001.BIN);
+- game disc images or other copyrighted game data;
+- Sony trademarks or assets.
+
+Built packages that bundle a BIOS are personal builds and must not be
+redistributed.
