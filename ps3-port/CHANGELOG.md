@@ -4,6 +4,11 @@ Standalone PS3 port of the PCSX-ReARMed lineage (PCSX3-ReARMed `ps3-port`).
 Personal build: the package bundles the user's own PS1 BIOS dump. Do not
 redistribute.
 
+## 01.27 — DualShock icon (2026-12-05)
+
+- New XMB icon based on the supplied DualShock / PS1 EMU art.
+- No emulation changes.
+
 ## 01.26 — Russian UI (2026-12-05)
 
 - Settings screen, pause menu, save/memory-card managers and the main menu
