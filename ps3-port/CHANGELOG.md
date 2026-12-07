@@ -4,6 +4,13 @@ Standalone PS3 port of the PCSX-ReARMed lineage (PCSX3-ReARMed `ps3-port`).
 Personal build: the package bundles the user's own PS1 BIOS dump. Do not
 redistribute.
 
+## 01.31 — savestate slots (2026-12-07)
+
+- The in-game pause menu (`SELECT+START`) now shows the active slot and lets
+  `LEFT`/`RIGHT` pick it; save and load use that slot. The slot is stored in
+  `settings.cfg` as `stslot` (0..9).
+- The Save manager lists every slot (`.st0`..`.st9`) instead of only `.st0`.
+
 ## 01.30 — settings managers reachable, Russian UI hidden (2026-12-07)
 
 - Settings: `X` on **Save manager** / **Memory cards** now opens the manager

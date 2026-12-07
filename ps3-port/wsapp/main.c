@@ -671,6 +671,7 @@ static void draw_text_frame(u32 *dst, unsigned w, unsigned h, size_t pitch,
 static u64 fps_t0_us;
 static unsigned fps_frames, fps_value;
 static int ws_show_fps = 1;
+static int ws_state_slot;      /* 0..9, see savestates_select_slot() */
 static u64 ws_now_us(void)
 {
     u64 sec = 0, nsec = 0;
@@ -859,6 +860,7 @@ static void settings_normalize(void)
     else ws_hires = ws_res_pct >= 200 ? 1 : 0;
     ws_lang = 0;   /* Russian UI is hidden until the translation is finished */
     if (ws_show_fps < 0 || ws_show_fps > 1) ws_show_fps = 1;
+    if (ws_state_slot < 0 || ws_state_slot > 9) ws_state_slot = 0;
     ws_cd_turbo = cd_turbo_v[cd_turbo_idx];
     ws_cycle_mult = 17500 / ws_clock_pct;
 }
@@ -889,6 +891,7 @@ static void settings_load(void)
             else if (!strcmp(k, "turbo")) cd_turbo_idx = atoi(v);
             else if (!strcmp(k, "rsx")) ws_rsx_pref = atoi(v);
             else if (!strcmp(k, "fps")) ws_show_fps = atoi(v);
+            else if (!strcmp(k, "stslot")) ws_state_slot = atoi(v);
             else if (!strcmp(k, "lang")) ws_lang = atoi(v);
         }
         fclose(f);
@@ -913,6 +916,7 @@ static void settings_save(void)
     fprintf(f, "turbo=%d\n", cd_turbo_idx);
     fprintf(f, "rsx=%d\n", ws_rsx_pref);
     fprintf(f, "fps=%d\n", ws_show_fps);
+    fprintf(f, "stslot=%d\n", ws_state_slot);
     fprintf(f, "lang=%d\n", ws_lang);
     fclose(f);
     settings_dirty = 0;
@@ -999,15 +1003,21 @@ static void settings_adjust(int row, int d)
     settings_save();
 }
 
-static int list_ext(const char *dir, const char *ext, char names[][128], int max)
+static int list_ext(const char *dir, const char *ext, char names[][128], int max, int any_slot)
 {
     DIR *d = opendir(dir);
     int n = 0;
     struct dirent *e;
+    size_t el = strlen(ext);
     if (!d) return 0;
     while ((e = readdir(d)) && n < max) {
+        size_t nl = strlen(e->d_name);
         if (e->d_name[0] == '.') continue;
-        if (!has_ext(e->d_name, ext)) continue;
+        if (any_slot) {
+            /* ".st" matches ".st0"..".st9" */
+            if (nl != el + 1 || strncasecmp(e->d_name, ext, el) ||
+                e->d_name[nl - 1] < '0' || e->d_name[nl - 1] > '9') continue;
+        } else if (!has_ext(e->d_name, ext)) continue;
         snprintf(names[n], 128, "%s", e->d_name);
         n++;
     }
@@ -1032,10 +1042,10 @@ static int copy_file(const char *src, const char *dst)
 }
 
 static void manager_screen(const char *title_en, const char *title_ru,
-                           const char *dir, const char *ext)
+                           const char *dir, const char *ext, int any_slot)
 {
     char names[64][128];
-    int n = list_ext(dir, ext, names, 64), sel = 0, confirm = 0;
+    int n = list_ext(dir, ext, names, 64, any_slot), sel = 0, confirm = 0;
     char status[160] = "";
     prev_btn[0] = prev_btn[1] = ~0u;
     mkdir(dir, 0777);
@@ -1061,7 +1071,7 @@ static void manager_screen(const char *title_en, const char *title_ru,
                 char src[700];
                 snprintf(src, sizeof src, "%s/%s", dir, names[sel]);
                 unlink(src);
-                n = list_ext(dir, ext, names, 64);
+                n = list_ext(dir, ext, names, 64, any_slot);
                 if (sel >= n) sel = n ? n - 1 : 0;
                 confirm = 0;
                 snprintf(status, sizeof status, "%s", tr("deleted", "удалено"));
@@ -1094,12 +1104,12 @@ static void manager_screen(const char *title_en, const char *title_ru,
 }
 static void savestate_manager(void)
 {
-    manager_screen("SAVE STATES", "СОХРАНЕНИЯ", BASE "/savestates", ".st0");
+    manager_screen("SAVE STATES", "СОХРАНЕНИЯ", BASE "/savestates", ".st", 1);
 }
 
 static void card_manager(void)
 {
-    manager_screen("MEMORY CARDS", "КАРТЫ ПАМЯТИ", BASE "/saves", ".mcd");
+    manager_screen("MEMORY CARDS", "КАРТЫ ПАМЯТИ", BASE "/saves", ".mcd", 0);
 }
 static void settings_menu(void)
 {
@@ -1166,20 +1176,23 @@ static int in_game_menu(void)
 
         if (p & 1) sel = (sel + n - 1) % n;
         if (p & 2) sel = (sel + 1) % n;
+        if (p & 4096 && ws_state_slot > 0) { ws_state_slot--; settings_save(); }
+        if (p & 8192 && ws_state_slot < 9) { ws_state_slot++; settings_save(); }
         if (p & 512) return 0;
         if ((p & 32) && (pd[0].BTN_START || pd[1].BTN_START)) return 0;
         if (p & 4) {
             switch (sel) {
                 case 0: return 0;
                 case 1: {
-                    savestates_select_slot(0);
+                    savestates_select_slot(ws_state_slot);
                     int ok = SaveState();
-                    snprintf(status, sizeof status, "%s", ok ? tr("STATE SAVED (SLOT 0)", "СОСТОЯНИЕ СОХРАНЕНО (СЛОТ 0)") : tr("SAVE FAILED", "ОШИБКА СОХРАНЕНИЯ"));
+                    if (ok) snprintf(status, sizeof status, tr("STATE SAVED (SLOT %d)", "СОСТОЯНИЕ СОХРАНЕНО (СЛОТ %d)"), ws_state_slot);
+                    else snprintf(status, sizeof status, "%s", tr("SAVE FAILED", "ОШИБКА СОХРАНЕНИЯ"));
                     log_line(ok ? "quicksave ok" : "quicksave failed");
                     break;
                 }
                 case 2: {
-                    savestates_select_slot(0);
+                    savestates_select_slot(ws_state_slot);
                     int ok = LoadState();
                     if (ok && ws_rsx_on) ws_rsx_reset();
                     log_line(ok ? "quickload ok" : "quickload failed");
@@ -1202,6 +1215,11 @@ static int in_game_menu(void)
             fill_rect(px, py, pw, ph, 0x00162030);
             fill_rect(px, py, 4, ph, 0x0040C0FF);
             draw_text(px + 28, py + 22, tr("PAUSED", "ПАУЗА"), 0x0040C0FF, 3);
+            {
+                char slotline[32];
+                snprintf(slotline, sizeof slotline, "SLOT %d", ws_state_slot);
+                draw_text_right(px + pw - 28, py + 22, slotline, 0x00FFE060, 3);
+            }
             for (int i = 0; i < n; ++i) {
                 int y = py + 96 + i * 46;
                 if (i == sel) fill_rect(px + 20, y - 6, pw - 40, 40, 0x00304860);
@@ -1209,7 +1227,7 @@ static int in_game_menu(void)
                 draw_text(px + 64, y, items[i][ws_lang ? 1 : 0], i == sel ? 0x00FFE060 : 0x00E0E8F0, 3);
             }
             if (status[0]) draw_text(px + 28, py + ph - 62, status, 0x00FFE060, 2);
-            draw_text(px + 28, py + ph - 30, tr("X select   O back   SELECT+START back", "X выбор   O назад   SELECT+START назад"), 0x0090A0A8, 1);
+            draw_text(px + 28, py + ph - 30, tr("X select   LEFT/RIGHT slot   O back   SELECT+START back", "X выбор   ВЛЕВО/ВПРАВО слот   O назад   SELECT+START назад"), 0x0090A0A8, 1);
         }
         present();
         wait_prev_flip();
