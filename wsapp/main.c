@@ -672,6 +672,7 @@ static u64 fps_t0_us;
 static unsigned fps_frames, fps_value;
 static int ws_show_fps = 1;
 static int ws_state_slot;      /* 0..9, see savestates_select_slot() */
+static int ws_card_slot;       /* 0 = per-game card, 1 = slot2.mcd */
 static u64 ws_now_us(void)
 {
     u64 sec = 0, nsec = 0;
@@ -861,6 +862,7 @@ static void settings_normalize(void)
     ws_lang = 0;   /* Russian UI is hidden until the translation is finished */
     if (ws_show_fps < 0 || ws_show_fps > 1) ws_show_fps = 1;
     if (ws_state_slot < 0 || ws_state_slot > 9) ws_state_slot = 0;
+    if (ws_card_slot < 0 || ws_card_slot > 1) ws_card_slot = 0;
     ws_cd_turbo = cd_turbo_v[cd_turbo_idx];
     ws_cycle_mult = 17500 / ws_clock_pct;
 }
@@ -892,6 +894,7 @@ static void settings_load(void)
             else if (!strcmp(k, "rsx")) ws_rsx_pref = atoi(v);
             else if (!strcmp(k, "fps")) ws_show_fps = atoi(v);
             else if (!strcmp(k, "stslot")) ws_state_slot = atoi(v);
+            else if (!strcmp(k, "mcslot")) ws_card_slot = atoi(v);
             else if (!strcmp(k, "lang")) ws_lang = atoi(v);
         }
         fclose(f);
@@ -917,6 +920,7 @@ static void settings_save(void)
     fprintf(f, "rsx=%d\n", ws_rsx_pref);
     fprintf(f, "fps=%d\n", ws_show_fps);
     fprintf(f, "stslot=%d\n", ws_state_slot);
+    fprintf(f, "mcslot=%d\n", ws_card_slot);
     fprintf(f, "lang=%d\n", ws_lang);
     fclose(f);
     settings_dirty = 0;
@@ -1109,7 +1113,69 @@ static void savestate_manager(void)
 
 static void card_manager(void)
 {
-    manager_screen("MEMORY CARDS", "КАРТЫ ПАМЯТИ", BASE "/saves", ".mcd", 0);
+    char status[160] = "";
+    int confirm = 0;
+    prev_btn[0] = prev_btn[1] = ~0u;
+    mkdir(BASE "/saves", 0777);
+    mkdir(BASE "/backups", 0777);
+    for (;;) {
+        sysUtilCheckCallback();
+        if (want_exit) return;
+        poll_pads();
+        u32 p = pressed();
+        if ((p & 4096) && ws_card_slot != 0) { ws_card_slot = 0; settings_save(); confirm = 0; status[0] = 0; }
+        if ((p & 8192) && ws_card_slot != 1) { ws_card_slot = 1; settings_save(); confirm = 0; status[0] = 0; }
+        if (p & (512 | 8 | 32 | 16)) return;
+
+        char name[64], full[700], dst[700], sz[64];
+        if (ws_card_slot) snprintf(name, sizeof name, "slot2.mcd");
+        else snprintf(name, sizeof name, "%s.mcd", CdromId[0] ? CdromId : "card1");
+        snprintf(full, sizeof full, BASE "/saves/%s", name);
+        snprintf(dst, sizeof dst, BASE "/backups/%s", name);
+        struct stat st;
+        if (!stat(full, &st)) snprintf(sz, sizeof sz, "%lld KB", (long long)(st.st_size / 1024));
+        else snprintf(sz, sizeof sz, "%s", "empty");
+
+        if (p & 4) {
+            snprintf(status, sizeof status, "backup: %s", copy_file(full, dst) ? "OK" : "FAILED");
+            confirm = 0;
+        }
+        if (p & 256) {
+            if (!confirm) {
+                confirm = 1;
+                snprintf(status, sizeof status, "%s", tr("press SQUARE again to delete",
+                                                         "нажмите SQUARE ещё раз для удаления"));
+            } else {
+                unlink(full);
+                confirm = 0;
+                snprintf(status, sizeof status, "%s", tr("deleted", "удалено"));
+            }
+        }
+
+        clear_screen(COL_BG);
+        fill_rect(0, 0, sw, 70, COL_HEADER);
+        fill_rect(0, 70, sw, 3, COL_ACCENT);
+        draw_text(32, 12, tr("MEMORY CARDS", "КАРТЫ ПАМЯТИ"), 0x00FFFFFF, 3);
+        draw_text(32, 56, BASE "/saves", 0x0060A0C0, 1);
+
+        int x = 64, y = 120, w = sw - 128;
+        fill_rect(x - 12, y - 14, w + 24, 160, COL_PANEL);
+        fill_rect(x - 12, y - 14, 3, 160, COL_ACCENT);
+        {
+            char line[256];
+            snprintf(line, sizeof line, "< %s %d >", tr("SLOT", "СЛОТ"), ws_card_slot + 1);
+            draw_text(x, y, line, COL_SEL_TXT, 2);
+            draw_text_right(x + w, y, sz, COL_VALUE, 2);
+            snprintf(line, sizeof line, "%s", name);
+            draw_text(x, y + 46, line, COL_TEXT, 2);
+            draw_text(x, y + 92, tr("SLOT 1 uses the per-game card, SLOT 2 is slot2.mcd",
+                                    "СЛОТ 1 — карта игры, СЛОТ 2 — slot2.mcd"), COL_HINT, 1);
+        }
+        draw_text(32, sh - 66, status, COL_VALUE, 1);
+        draw_text(32, sh - 40, tr("LEFT/RIGHT slot   X backup   SQUARE delete   CIRCLE back",
+                                  "ВЛЕВО/ВПРАВО слот   X бэкап   SQUARE удалить   CIRCLE назад"), COL_HINT, 1);
+        present();
+    }
 }
 static void settings_menu(void)
 {

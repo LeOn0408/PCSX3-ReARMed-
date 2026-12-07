@@ -3,12 +3,12 @@ AGENTS.md
 PLAN.md
 
 # build output
-ps3-port/wsapp/build/
-ps3-port/build/
-ps3-port/wsps3/obj/
-ps3-port/wsps3/libws.a
-ps3-port/wsps3/*.bak
-ps3-port/wsps3/*.bak2
+wsapp/build/
+build/
+wsps3/obj/
+wsps3/libws.a
+wsps3/*.bak
+wsps3/*.bak2
 
 # local packages and build products
 PKG/

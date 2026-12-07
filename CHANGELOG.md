@@ -4,6 +4,14 @@ Standalone PS3 port of the PCSX-ReARMed lineage (PCSX3-ReARMed `ps3-port`).
 Personal build: the package bundles the user's own PS1 BIOS dump. Do not
 redistribute.
 
+## 01.32 — memory card slots (2026-12-07)
+
+- The Memory cards screen is now card-oriented: `LEFT`/`RIGHT` picks SLOT 1
+  (the per-game `<ID>.mcd`) or SLOT 2 (`slot2.mcd`), shows the file name and
+  size, `X` backs it up to `USRDIR/backups`, `Square` twice deletes it.
+- The chosen card slot is stored in `settings.cfg` as `mcslot`. Both cards are
+  still always loaded by the core, exactly as before.
+
 ## 01.31 — savestate slots (2026-12-07)
 
 - The in-game pause menu (`SELECT+START`) now shows the active slot and lets
