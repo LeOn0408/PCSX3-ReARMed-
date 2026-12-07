@@ -857,7 +857,7 @@ static void settings_normalize(void)
     if (ws_rsx_pref && ws_res_pct > 200) ws_res_pct = 200;   /* 300/400% hang the RSX */
     if (ws_rsx_pref) ws_hires = 0;
     else ws_hires = ws_res_pct >= 200 ? 1 : 0;
-    if (ws_lang < 0 || ws_lang > 1) ws_lang = 0;
+    ws_lang = 0;   /* Russian UI is hidden until the translation is finished */
     if (ws_show_fps < 0 || ws_show_fps > 1) ws_show_fps = 1;
     ws_cd_turbo = cd_turbo_v[cd_turbo_idx];
     ws_cycle_mult = 17500 / ws_clock_pct;
@@ -921,7 +921,7 @@ static void settings_save(void)
 
 static const char *tr(const char *en, const char *ru) { return ws_lang ? ru : en; }
 
-#define SETTINGS_ROWS 14
+#define SETTINGS_ROWS 13
 static const char *settings_label(int row)
 {
     switch (row) {
@@ -936,8 +936,7 @@ static const char *settings_label(int row)
     case 8: return tr("Turbo CD", "Турбо CD");
     case 9: return "GPU";
     case 10: return tr("FPS overlay", "FPS-оверлей");
-    case 11: return tr("Language", "Язык");
-    case 12: return tr("Save manager", "Сейвстейты");
+    case 11: return tr("Save manager", "Сейвстейты");
     default: return tr("Memory cards", "Карты памяти");
     }
 }
@@ -957,8 +956,7 @@ static void settings_value(int row, char *v, size_t n)
     case 8: snprintf(v, n, "%s", turbo[cd_turbo_idx]); break;
     case 9: snprintf(v, n, "%s", ws_rsx_pref ? "RSX" : tr("Software", "Программный")); break;
     case 10: snprintf(v, n, "%s", ws_show_fps ? tr("On", "Вкл") : tr("Off", "Выкл")); break;
-    case 11: snprintf(v, n, "%s", ws_lang ? tr("Russian", "Русский") : tr("English", "Английский")); break;
-    case 12: snprintf(v, n, "%s", tr("OPEN", "ОТКРЫТЬ")); break;
+    case 11: snprintf(v, n, "%s", tr("OPEN", "ОТКРЫТЬ")); break;
     default: snprintf(v, n, "%s", tr("OPEN", "ОТКРЫТЬ")); break;
     }
 }
@@ -993,7 +991,6 @@ static void settings_adjust(int row, int d)
         break;
     case 9: ws_rsx_pref = !ws_rsx_pref; break;
     case 10: ws_show_fps ^= 1; break;
-    case 11: ws_lang ^= 1; break;
     default: break;
     }
     settings_normalize();
