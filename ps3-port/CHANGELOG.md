@@ -4,6 +4,16 @@ Standalone PS3 port of the PCSX-ReARMed lineage (PCSX3-ReARMed `ps3-port`).
 Personal build: the package bundles the user's own PS1 BIOS dump. Do not
 redistribute.
 
+## 01.30 — settings managers reachable, Russian UI hidden (2026-12-07)
+
+- Settings: `X` on **Save manager** / **Memory cards** now opens the manager
+  screens. The functions existed but were never called, so the rows did
+  nothing. The footer hint mentions `X open`, and the manager creates its
+  directory if missing.
+- The Russian UI is hidden while the translation is unfinished: the Language
+  row is gone from Settings and `ws_lang` is forced to 0. The `lang` key is
+  still written to `settings.cfg`.
+
 ## 01.29 — RSX safety limit (2026-12-05)
 
 - RSX resolution is capped at 200%. At 300% the GPU stopped flipping and the

@@ -922,6 +922,8 @@ static void settings_save(void)
 static const char *tr(const char *en, const char *ru) { return ws_lang ? ru : en; }
 
 #define SETTINGS_ROWS 13
+#define ROW_SAVE_MANAGER 11
+#define ROW_CARD_MANAGER 12
 static const char *settings_label(int row)
 {
     switch (row) {
@@ -1036,6 +1038,7 @@ static void manager_screen(const char *title_en, const char *title_ru,
     int n = list_ext(dir, ext, names, 64), sel = 0, confirm = 0;
     char status[160] = "";
     prev_btn[0] = prev_btn[1] = ~0u;
+    mkdir(dir, 0777);
     mkdir(BASE "/backups", 0777);
     for (;;) {
         sysUtilCheckCallback();
@@ -1111,6 +1114,10 @@ static void settings_menu(void)
         if ((p & 1) && sel > 0) sel--;
         if ((p & 2) && sel < SETTINGS_ROWS - 1) sel++;
         if (p & (512 | 32 | 16 | 8)) return;
+        if (p & 4) {
+            if (sel == ROW_SAVE_MANAGER) { savestate_manager(); prev_btn[0] = prev_btn[1] = ~0u; continue; }
+            if (sel == ROW_CARD_MANAGER) { card_manager(); prev_btn[0] = prev_btn[1] = ~0u; continue; }
+        }
         int d = (p & 4) ? 1 : ((p & 4096) ? -1 : ((p & 8192) ? 1 : 0));
         if (d) settings_adjust(sel, d);
 
@@ -1130,8 +1137,8 @@ static void settings_menu(void)
             snprintf(shown, sizeof shown, "< %s >", value);
             draw_setting_row(x, ry, w, settings_label(i), shown, NULL);
         }
-        draw_text(32, sh - 40, tr("UP/DOWN select   LEFT/RIGHT change   CIRCLE back",
-                                  "ВВЕРХ/ВНИЗ выбор   ВЛЕВО/ВПРАВО изменить   CIRCLE назад"), COL_HINT, 1);
+        draw_text(32, sh - 40, tr("UP/DOWN select   LEFT/RIGHT change   X open   CIRCLE back",
+                                  "ВВЕРХ/ВНИЗ выбор   ВЛЕВО/ВПРАВО изменить   X открыть   CIRCLE назад"), COL_HINT, 1);
         present();
     }
 }
